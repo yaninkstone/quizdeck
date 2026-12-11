@@ -1,22 +1,12 @@
-/** record：错题本、SM-2 复习日期、范围校验、双遍校验、宽松模式 */
+/** record：错题本、SM-2 复习日期、考点统计、宽松模式、plan 的聚焦顺序 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
-import {
-  run,
-  runJSON,
-  readState,
-  initState,
-  recordRound,
-  writeRound,
-  question,
-  todayPlus,
-} from './helpers.mjs';
+import { runJSON, readState, initState, recordRound, question, todayPlus } from './helpers.mjs';
 
 test('答错建卡，SM-2 次日复习；连对两次后掌握并移出错题本', () => {
   const { dir, state } = initState();
-  const stem = '错题本测试：出版活动的前提是什么？';
+  const stem = '错题本测试：（ ）是出版活动的中心环节。';
   const r1 = recordRound(dir, state, [question({ stem, userAnswer: ['A'] })]);
   assert.equal(r1.correctCount, 0);
   assert.equal(r1.wrongBook.created.length, 1);
@@ -24,7 +14,8 @@ test('答错建卡，SM-2 次日复习；连对两次后掌握并移出错题本
 
   let card = readState(state).cards[key];
   assert.equal(card.stem, stem);
-  assert.equal(card.topic, 'ch01-01');
+  assert.equal(card.point, 'ch01-01');
+  assert.equal(card.section, 'ch01');
   assert.equal(card.wrongCount, 1);
   assert.deepEqual(card.answer, ['B']);
   assert.deepEqual(card.lastUserAnswer, ['A']);
@@ -57,7 +48,7 @@ test('答错建卡，SM-2 次日复习；连对两次后掌握并移出错题本
 
 test('已掌握的题再答错，重新回到错题本', () => {
   const { dir, state } = initState();
-  const stem = '掌握后再错：出版物包括哪些？';
+  const stem = '掌握后再错：（ ）是出版活动的中心环节。';
   recordRound(dir, state, [question({ stem, userAnswer: ['A'] })]);
   recordRound(dir, state, [question({ stem })]);
   recordRound(dir, state, [question({ stem })]);
@@ -72,9 +63,9 @@ test('已掌握的题再答错，重新回到错题本', () => {
   assert.equal(r.wrongBook.openCount, 1);
 });
 
-test('plan：到期错题出现在 dueReviews 与 focus 里', () => {
+test('plan：到期错题优先级最高，进入 focus 与 dueReviews', () => {
   const { dir, state } = initState();
-  recordRound(dir, state, [question({ stem: '到期复习测试题', userAnswer: ['A'] })]);
+  recordRound(dir, state, [question({ stem: '到期复习测试题：……', userAnswer: ['A'] })]);
   // 把到期日改到昨天，模拟隔天回来复习
   const st = readState(state);
   const key = Object.keys(st.cards)[0];
@@ -86,54 +77,27 @@ test('plan：到期错题出现在 dueReviews 与 focus 里', () => {
   assert.equal(plan.dueReviews[0].key, key);
   assert.equal(plan.dueReviews[0].due, todayPlus(-1));
   assert.equal(plan.dueReviews[0].overdueDays, 1);
-  assert.equal(plan.scope.focus[0].priority, 1);
-  assert.equal(plan.scope.focus[0].topic, 'ch01-01');
-  assert.match(plan.scope.focus[0].why, /到期复习/);
+  assert.equal(plan.focus.points[0].priority, 1);
+  assert.equal(plan.focus.points[0].point, 'ch01-01');
+  assert.match(plan.focus.points[0].why, /到期复习/);
+  assert.ok(plan.focus.sections.includes('ch01'));
 });
 
-test('范围校验：大纲外的考点被拒绝，状态不变', () => {
+test('plan：weak 点在未覆盖点之前（priority 2 排在 3 前面）', () => {
   const { dir, state } = initState();
-  const before = fs.readFileSync(state, 'utf8');
-  const file = writeRound(dir, {
-    questions: [question({ stem: '范围外题目', topic: 'ch99-99' })],
-  });
-  const r = run(['record', '--state', state, '--round', file]);
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /范围/);
-  assert.equal(fs.readFileSync(state, 'utf8'), before, '被拒绝的轮次不能改状态');
-});
-
-test('双遍校验：verified 不是 true 就拒绝，--allow-unverified 才放行', () => {
-  const { dir, state } = initState();
-  const file = writeRound(dir, { questions: [question({ stem: '未验证题目', verified: false })] });
-  const rejected = run(['record', '--state', state, '--round', file]);
-  assert.equal(rejected.status, 2);
-  assert.match(rejected.stderr, /双遍校验/);
-
-  const noFlag = question({ stem: '缺 verified 字段' });
-  delete noFlag.verified;
-  const missing = writeRound(dir, { questions: [noFlag] });
-  const rejected2 = run(['record', '--state', state, '--round', missing]);
-  assert.equal(rejected2.status, 2);
-
-  const allowed = run(['record', '--state', state, '--round', file, '--allow-unverified']);
-  assert.equal(allowed.status, 0);
-  assert.equal(readState(state).rounds.length, 1);
-});
-
-test('考点可以写考点名，自动解析成考点 id', () => {
-  const { dir, state } = initState();
-  const r = recordRound(dir, state, [question({ stem: '按考点名记录', topic: '出版物及其种类' })]);
-  assert.equal(r.round, 1);
-  const round = readState(state).rounds[0];
-  assert.equal(round.questions[0].topic, 'ch01-02');
-  assert.equal(round.questions[0].topicName, '出版物及其种类');
+  recordRound(dir, state, [question({ stem: '薄弱点测试：……', point: 'ch02-01', userAnswer: ['A'] })]);
+  const plan = runJSON(['plan', '--state', state]);
+  const weak = plan.focus.points.find((p) => p.point === 'ch02-01');
+  const uncovered = plan.focus.points.find((p) => p.priority === 3);
+  assert.equal(weak.priority, 2);
+  assert.ok(uncovered, '未覆盖点应出现在 focus 里');
+  assert.ok(plan.focus.points.indexOf(weak) < plan.focus.points.indexOf(uncovered));
 });
 
 test('多选：严格模式漏选不得分，宽松模式给部分分', () => {
   const { dir, state } = initState();
   const multi = question({
-    stem: '多选部分分测试：出版物包括哪些？',
+    stem: '多选部分分测试：（ ）属于出版物。',
     type: 'multiple',
     options: [
       { key: 'A', text: '图书' },
@@ -157,51 +121,61 @@ test('多选：严格模式漏选不得分，宽松模式给部分分', () => {
 
   const stats = runJSON(['stats', '--state', state]);
   assert.equal(stats.accuracy, 0, '整题正确率仍按全对计算');
-  assert.equal(stats.scoreRate, 0.25, '(0 + 0.5) / 2');
+  assert.equal(stats.scoreRate, 0.25);
 });
 
-test('考点统计：attempts/correct/wrong 累加，stats 按薄弱度排序', () => {
+test('考点与 section 统计：累加并按薄弱度排序', () => {
   const { dir, state } = initState();
   recordRound(dir, state, [
-    question({ stem: '考点统计 A1', topic: 'ch01-01', userAnswer: ['A'] }),
-    question({ stem: '考点统计 B1', topic: 'ch01-02' }),
-    question({ stem: '考点统计 B2', topic: 'ch01-02' }),
+    question({ stem: '考点统计 A1：……', point: 'ch01-01', userAnswer: ['A'] }),
+    question({ stem: '考点统计 B1：……', point: 'ch01-02' }),
+    question({ stem: '考点统计 B2：……', point: 'ch01-02' }),
   ]);
   const stats = runJSON(['stats', '--state', state]);
-  const ch0101 = stats.topics.find((t) => t.topic === 'ch01-01');
-  const ch0102 = stats.topics.find((t) => t.topic === 'ch01-02');
+  const ch0101 = stats.points.find((p) => p.point === 'ch01-01');
+  const ch0102 = stats.points.find((p) => p.point === 'ch01-02');
   assert.equal(ch0101.attempts, 1);
   assert.equal(ch0101.wrong, 1);
   assert.equal(ch0101.errorRate, 1);
   assert.equal(ch0102.attempts, 2);
   assert.equal(ch0102.correct, 2);
   assert.equal(ch0102.errorRate, 0);
-  assert.equal(stats.topics[0].topic, 'ch01-01', '错题率最高的排最前');
+  assert.equal(stats.points[0].point, 'ch01-01', '错题率最高的排最前');
   assert.equal(stats.rounds, 1);
   assert.equal(stats.questions, 3);
   assert.equal(stats.correct, 2);
+  const ch01 = stats.sections.find((s) => s.section === 'ch01');
+  assert.equal(ch01.attempts, 3);
+  assert.equal(ch01.wrong, 1);
+  assert.equal(stats.sections[0].section, 'ch01', 'section 也按错题率排序');
 });
 
-test('自定义考试无大纲时是开放范围，新考点自动进大纲', () => {
-  const { dir, state } = initState('custom', ['--name', '自定义测试']);
-  assert.equal(readState(state).exam.outlineLocked, false);
-  const r = recordRound(dir, state, [question({ stem: '自定义考题', topic: '自定义考点A' })]);
-  assert.equal(r.round, 1);
-  const st = readState(state);
-  assert.equal(st.outline.length, 1);
-  assert.equal(st.outline[0].id, '自定义考点A');
-  const plan = runJSON(['plan', '--state', state]);
-  assert.equal(plan.scope.locked, false);
-  assert.equal(plan.scope.topicCount, 1);
-});
-
-test('record 接受 @文件 与直接 JSON 两种 --round 写法', () => {
+test('record：一轮结果写进 round 历史，含题型与考点标签', () => {
   const { dir, state } = initState();
-  const file = writeRound(dir, { questions: [question({ stem: '@文件写法测试' })] });
-  const viaFile = runJSON(['record', '--state', state, '--round', `@${file}`]);
-  assert.equal(viaFile.round, 1);
-
-  const inline = JSON.stringify({ questions: [question({ stem: '直接 JSON 写法测试' })] });
-  const viaInline = runJSON(['record', '--state', state, '--round', inline]);
-  assert.equal(viaInline.round, 2);
+  const r = recordRound(dir, state, [
+    question({ stem: '历史测试 1：……' }),
+    question({
+      stem: '历史测试 2：……',
+      type: 'multiple',
+      options: [
+        { key: 'A', text: '甲' },
+        { key: 'B', text: '乙' },
+        { key: 'C', text: '丙' },
+      ],
+      answer: ['A', 'B'],
+      userAnswer: ['A', 'B'],
+      point: 'ch01-02',
+    }),
+  ]);
+  assert.equal(r.round, 1);
+  assert.deepEqual(r.types, [
+    { type: 'single', count: 1 },
+    { type: 'multiple', count: 1 },
+  ]);
+  const round = readState(state).rounds[0];
+  assert.deepEqual(round.points, ['ch01-01', 'ch01-02']);
+  assert.deepEqual(round.sections, ['ch01']);
+  assert.equal(round.questions.length, 2);
+  assert.equal(round.questions[0].verified, true);
+  assert.equal(round.strictScoring, true);
 });

@@ -1,70 +1,137 @@
 {
-  "note": "示例轮次：4 道题、答对 2 道（第 2 题错选；第 3 题多选漏选，严格模式下不得分），用来演示 record → stats → export",
+  "note": "示例轮次：4 道题、答对 2 道（第 2 题错选；第 3 题多选漏选，严格模式下不得分），用于演示 check → record → stats → export",
   "startedAt": "2026-12-11T20:00:00+09:00",
   "questions": [
     {
       "id": "r1-q1",
       "type": "single",
       "stem": "出版工作的中心环节是（ ）。",
-      "topic": "ch01-01",
       "options": [
-        { "key": "A", "text": "复制" },
-        { "key": "B", "text": "发行" },
-        { "key": "C", "text": "编辑" },
-        { "key": "D", "text": "印制" }
+        {
+          "key": "A",
+          "text": "复制"
+        },
+        {
+          "key": "B",
+          "text": "发行"
+        },
+        {
+          "key": "C",
+          "text": "编辑"
+        },
+        {
+          "key": "D",
+          "text": "印制"
+        }
       ],
-      "answer": ["C"],
-      "userAnswer": ["C"],
+      "answer": [
+        "C"
+      ],
+      "userAnswer": [
+        "C"
+      ],
       "explanation": "编辑工作处在出版工作的中心位置，复制与发行以编辑成果为基础。",
-      "verified": true
+      "verified": true,
+      "point": "ch01-01"
     },
     {
       "id": "r1-q2",
       "type": "single",
       "stem": "下列各项中，不属于出版物的是（ ）。",
-      "topic": "出版物及其种类",
       "options": [
-        { "key": "A", "text": "图书" },
-        { "key": "B", "text": "电影" },
-        { "key": "C", "text": "期刊" },
-        { "key": "D", "text": "电子出版物" }
+        {
+          "key": "A",
+          "text": "图书"
+        },
+        {
+          "key": "B",
+          "text": "电影"
+        },
+        {
+          "key": "C",
+          "text": "期刊"
+        },
+        {
+          "key": "D",
+          "text": "电子出版物"
+        }
       ],
-      "answer": ["B"],
-      "userAnswer": ["A"],
+      "answer": [
+        "B"
+      ],
+      "userAnswer": [
+        "A"
+      ],
       "explanation": "出版物经编辑加工并复制发行；电影属于影视作品，不是出版物。",
-      "verified": true
+      "verified": true,
+      "point": "出版物及其种类"
     },
     {
       "id": "r1-q3",
       "type": "multiple",
       "stem": "出版物市场的构成要素包括（ ）。",
-      "topic": "出版物市场的构成与特点",
       "options": [
-        { "key": "A", "text": "读者" },
-        { "key": "B", "text": "购买力" },
-        { "key": "C", "text": "购买动机" },
-        { "key": "D", "text": "印刷设备" }
+        {
+          "key": "A",
+          "text": "读者"
+        },
+        {
+          "key": "B",
+          "text": "购买力"
+        },
+        {
+          "key": "C",
+          "text": "购买动机"
+        },
+        {
+          "key": "D",
+          "text": "印刷设备"
+        }
       ],
-      "answer": ["A", "B", "C"],
-      "userAnswer": ["A", "B"],
+      "answer": [
+        "A",
+        "B",
+        "C"
+      ],
+      "userAnswer": [
+        "A",
+        "B"
+      ],
       "explanation": "出版物市场由读者、购买力和购买动机等要素构成；印刷设备属于生产资料。",
-      "verified": true
+      "verified": true,
+      "point": "出版物市场的构成与特点"
     },
     {
       "id": "r1-q4",
       "type": "single",
       "stem": "图书中记载书名、作者、出版者等著录信息的页面是（ ）。",
-      "topic": "图书的结构",
       "options": [
-        { "key": "A", "text": "封面" },
-        { "key": "B", "text": "扉页" },
-        { "key": "C", "text": "版权页" },
-        { "key": "D", "text": "目录页" }
+        {
+          "key": "A",
+          "text": "封面"
+        },
+        {
+          "key": "B",
+          "text": "扉页"
+        },
+        {
+          "key": "C",
+          "text": "版权页"
+        },
+        {
+          "key": "D",
+          "text": "目录页"
+        }
       ],
-      "answer": ["B"],
-      "userAnswer": ["B"],
+      "answer": [
+        "B"
+      ],
+      "userAnswer": [
+        "B"
+      ],
       "explanation": "扉页载有书名、作者、出版者等著录信息；版权页记录版次、印次、书号等版本事项。",
-      "verified": true
+      "verified": true,
+      "point": "图书的结构"
     }
   ]
 }

@@ -1,0 +1,54 @@
+{
+  "note": "日语 N3 deck 的示例轮次：3 道题、1 错 2 对，用来证明同一个引擎换学科也能用",
+  "startedAt": "2026-12-11T20:30:00+09:00",
+  "questions": [
+    {
+      "id": "jp-1",
+      "type": "single",
+      "stem": "「花火」の読み方はどれですか。",
+      "point": "n3-v-04",
+      "options": [
+        { "key": "A", "text": "はなび" },
+        { "key": "B", "text": "はなひ" },
+        { "key": "C", "text": "かひ" },
+        { "key": "D", "text": "はなびら" }
+      ],
+      "answer": ["A"],
+      "userAnswer": ["B"],
+      "explanation": "「花＋火」复合时后项首音浊化，读作「はなび」（连浊）。",
+      "verified": true
+    },
+    {
+      "id": "jp-2",
+      "type": "single",
+      "stem": "「明日の試験に備えて、今夜は早く寝て（ ）。」に入る最もよいものはどれですか。",
+      "point": "n3-g-09",
+      "options": [
+        { "key": "A", "text": "おきます" },
+        { "key": "B", "text": "しまいます" },
+        { "key": "C", "text": "あります" },
+        { "key": "D", "text": "みます" }
+      ],
+      "answer": ["A"],
+      "userAnswer": ["A"],
+      "explanation": "「～ておく」表示为将来做准备而事先做某事；「～てしまう」表完成或遗憾，「～てある」表有意的状态存续，「～てみる」表尝试。",
+      "verified": true
+    },
+    {
+      "id": "jp-3",
+      "type": "single",
+      "stem": "「彼は今、本を読んでいます。」の「読んでいます」が表す意味として正しいものはどれですか。",
+      "point": "n3-g-07",
+      "options": [
+        { "key": "A", "text": "動作の進行" },
+        { "key": "B", "text": "結果の状態" },
+        { "key": "C", "text": "完了" },
+        { "key": "D", "text": "経験" }
+      ],
+      "answer": ["A"],
+      "userAnswer": ["A"],
+      "explanation": "「今～ています」在这里表示动作正在进行；「～ています」也能表示结果状态的持续，但本题有「今」、动词是「読む」，取进行义。",
+      "verified": true
+    }
+  ]
+}

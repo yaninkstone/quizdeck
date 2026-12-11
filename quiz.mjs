@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * exam-coach —— 出版专业资格考试刷题陪练 CLI
+ * quiz-engine —— 通用出题/陪练引擎 CLI
  *
- * 设计约束（MVP）：
- *   - 零第三方依赖，只用 node: 内置模块；
- *   - 纯本地，不联网，不写 UI，不做多用户；
- *   - 状态是一个 JSON 文件，跨会话、跨 agent 可继续。
+ * 输入一份 deck（题卡）：主题 + section/point 列表 + 难度 + 题型；
+ * 输出可批改、可追踪、可导出的题目轮次。
+ * 任何考试/课程/培训都能套用，学科内容只放在 deck 里。
  *
- * 命令：init / plan / record / stats / export / config / presets
- * 退出码：0 成功；1 运行错误；2 用法错误。
+ * 约束（MVP）：零第三方依赖（只用 node: 内置模块）、纯本地、不联网、无 UI、不做多用户。
+ *
+ * 命令：init / plan / check / record / stats / export / config / decks
+ * 退出码：0 成功；1 运行错误；2 用法错误或校验不通过。
  */
 
 import fs from 'node:fs';
@@ -17,50 +18,52 @@ import { fileURLToPath } from 'node:url';
 
 // ---------------------------------------------------------------- 常量
 
-/** 本文件所在目录：用来定位内置考点大纲 presets/ */
+/** 本文件所在目录：用来定位内置 decks/ */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PRESET_DIR = path.join(HERE, 'presets');
-const VERSION = '0.1.0';
+const DECK_DIR = path.join(HERE, 'decks');
+const VERSION = '0.2.0';
 const STATE_VERSION = 1;
 /** 默认状态文件（相对当前工作目录） */
-const DEFAULT_STATE_PATH = path.join('state', 'coach.json');
+const DEFAULT_STATE_PATH = path.join('state', 'quiz.json');
 /** 默认题量基线 */
 const DEFAULT_QUESTION_COUNT = 10;
 /** 题量下限：再由满分往上递增，也不允许低于 1 */
 const MIN_QUESTION_COUNT = 1;
 /** 连续答对达到该次数，视为已掌握，移出错题本（但保留 SM-2 卡片） */
 const MASTERED_REPETITIONS = 2;
-/** 支持的考试类型：两个内置大纲 + 自定义 */
-const EXAM_IDS = ['publishing-basic', 'publishing-practice', 'custom'];
+/** deck 没写题型时的默认值 */
+const DEFAULT_QUESTION_TYPES = ['single', 'multiple'];
 
-const USAGE = `exam-coach ${VERSION} —— 出版专业资格考试刷题陪练（零依赖 · 纯本地）
+const USAGE = `quiz-engine ${VERSION} —— 通用出题/陪练引擎（零依赖 · 纯本地）
 
 用法：
-  node coach.mjs init   --exam <publishing-basic|publishing-practice|custom> [--state <path>]
-                        [--preset <file>] [--name <考试名>] [--baseline 10]
-                        [--strict true|false] [--force]
-  node coach.mjs plan   --state <path> [--limit 20]
-  node coach.mjs record --state <path> --round <json | @file | file> [--allow-unverified]
-  node coach.mjs stats  --state <path>
-  node coach.mjs export --state <path> --format anki|markdown [--out <file>]
-                        [--include-mastered] [--header]
-  node coach.mjs config --state <path> [--strict true|false] [--questions <n>] [--baseline <n>]
-  node coach.mjs presets
+  node quiz.mjs init   --deck <deck.json|内置 deck id> [--state <path>] [--baseline 10]
+                       [--strict true|false] [--force]
+  node quiz.mjs plan   --state <path> [--limit 20]
+  node quiz.mjs check  --state <path> --round <json | @file | file>
+  node quiz.mjs record --state <path> --round <json | @file | file>
+  node quiz.mjs stats  --state <path>
+  node quiz.mjs export --state <path> --format anki|markdown [--out <file>]
+                       [--include-mastered] [--header]
+  node quiz.mjs config --state <path> [--strict true|false] [--questions <n>]
+                       [--baseline <n>] [--types single,multiple]
+  node quiz.mjs decks  [--dir <目录>]
 
 说明：
-  --state    状态文件路径，默认 state/coach.json（相对当前目录）
-  --round    一轮结果的 JSON；可以直接写 JSON、用 @文件 或直接给文件路径
-  --out      export 的输出文件；省略时打印到标准输出
-  --header   只在 anki 格式加表头（front,back,tags），默认不加以便 Anki 直接导入
+  --deck    deck 文件路径；也可以直接写 decks/ 里的 id（如 publishing-basic）
+  --state   状态文件，默认 state/quiz.json（相对当前目录）
+  --round   一轮结果的 JSON；可以直接写 JSON、用 @文件 或直接给文件路径
+  --out     export 的输出文件；省略时打印到标准输出
+  --header  只给 anki 格式加 front,back,tags 表头（默认不加以便 Anki 直接导入）
 
-退出码：0 成功；1 运行错误；2 用法错误
+退出码：0 成功；1 运行错误；2 用法错误或校验不通过
 `;
 
 // ---------------------------------------------------------------- 输出与错误
 
-/** 打印错误并以指定退出码结束（用法错误 2，运行错误 1） */
+/** 打印错误并以指定退出码结束（用法/校验错误 2，运行错误 1） */
 function fail(message, code = 1) {
-  process.stderr.write(`exam-coach: ${message}\n`);
+  process.stderr.write(`quiz-engine: ${message}\n`);
   process.exit(code);
 }
 
@@ -172,7 +175,7 @@ function dayDiff(b, a) {
   return Math.round((Date.UTC(q.y, q.m - 1, q.d) - Date.UTC(p.y, p.m - 1, p.d)) / 86400000);
 }
 
-/** FNV-1a 32 位哈希：用来给题干生成稳定的卡片 key，不依赖 crypto */
+/** FNV-1a 32 位哈希：给题干生成稳定的卡片 key，不依赖 crypto */
 function fnv1a32(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
@@ -182,7 +185,7 @@ function fnv1a32(text) {
   return h >>> 0;
 }
 
-/** 题干归一化后的卡片 key：同一道题跨轮次必须落到同一张卡上 */
+/** 题干归一化后的卡片 key：同一道题跨轮次落到同一张卡上 */
 function questionKey(stem) {
   const normalized = String(stem).replace(/\s+/g, '').toLowerCase();
   return `q${fnv1a32(normalized).toString(16).padStart(8, '0')}`;
@@ -214,131 +217,156 @@ function writeJSONFile(file, value) {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
-// ---------------------------------------------------------------- 考点大纲
+/** 相对当前目录的展示路径，统一成正斜杠 */
+function displayPath(file) {
+  return path.relative(process.cwd(), file).replaceAll('\\', '/') || file;
+}
 
-/** 内置大纲文件路径 */
-function presetFileFor(examId) {
-  return path.join(PRESET_DIR, `${examId}.json`);
+// ---------------------------------------------------------------- deck
+
+/** 把内置 deck id 或文件路径解析成绝对路径 */
+function resolveDeckPath(value) {
+  const text = String(value).trim();
+  const candidates = [path.resolve(text)];
+  if (!/\.json$/i.test(text)) candidates.push(path.join(DECK_DIR, `${text}.json`));
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  fail(
+    `找不到 deck：${text}\n` +
+      `内置 deck 用 node quiz.mjs decks 查看；自定义 deck 给 .json 文件路径。`,
+    1,
+  );
 }
 
 /**
- * 读并校验一份考点大纲，拍平成 topics 列表。
- * 大纲格式：{ id, name, subject, chapters: [{ id, title, topics: [{ id, name, summary }] }] }
+ * 读并校验一份 deck，拍平成 sections 与 points 两份结构。
+ * deck 格式：
+ *   { id, title, subject, level, description, questionTypes,
+ *     sections: [{ id, title, points: [{ id, name, summary }] }] }
  */
-function flattenPreset(raw, source) {
-  if (!raw || typeof raw !== 'object') fail(`考点大纲格式不对（${source}）`);
-  if (!Array.isArray(raw.chapters) || raw.chapters.length === 0) {
-    fail(`考点大纲缺少 chapters（${source}）`);
+function flattenDeck(raw, source) {
+  if (!raw || typeof raw !== 'object') fail(`deck 格式不对（${source}）`);
+  if (!Array.isArray(raw.sections) || raw.sections.length === 0) {
+    fail(`deck 缺少 sections（${source}）`);
   }
-  const outline = [];
-  const seen = new Set();
-  raw.chapters.forEach((chapter, ci) => {
-    const chapterId = String(chapter.id ?? `ch${pad2(ci + 1)}`);
-    const chapterTitle = String(chapter.title ?? '').trim();
-    if (!chapterTitle) fail(`考点大纲第 ${ci + 1} 章缺少 title（${source}）`);
-    if (!Array.isArray(chapter.topics) || chapter.topics.length === 0) {
-      fail(`考点大纲「${chapterTitle}」没有 topics（${source}）`);
+  const sectionIds = new Set();
+  const pointIds = new Set();
+  const sections = [];
+  const points = [];
+  raw.sections.forEach((section, si) => {
+    const sectionId = String(section?.id ?? `s${pad2(si + 1)}`).trim();
+    const sectionTitle = String(section?.title ?? '').trim();
+    if (!sectionId) fail(`deck 第 ${si + 1} 个 section 缺少 id（${source}）`);
+    if (!sectionTitle) fail(`deck 第 ${si + 1} 个 section 缺少 title（${source}）`);
+    if (sectionIds.has(sectionId)) fail(`deck 里 section id 重复：${sectionId}（${source}）`);
+    sectionIds.add(sectionId);
+    if (!Array.isArray(section.points) || section.points.length === 0) {
+      fail(`deck 的 section「${sectionTitle}」没有 points（${source}）`);
     }
-    chapter.topics.forEach((topic, ti) => {
-      const id = String(topic.id ?? `${chapterId}-${pad2(ti + 1)}`).trim();
-      const name = String(topic.name ?? '').trim();
-      if (!id) fail(`考点大纲「${chapterTitle}」第 ${ti + 1} 个考点缺少 id（${source}）`);
-      if (!name) fail(`考点大纲「${chapterTitle}」第 ${ti + 1} 个考点缺少 name（${source}）`);
-      if (seen.has(id)) fail(`考点大纲里考点 id 重复：${id}（${source}）`);
-      seen.add(id);
-      outline.push({
-        id,
-        name,
-        summary: String(topic.summary ?? '').trim(),
-        chapter: chapterId,
-        chapterTitle,
-      });
+    const sectionPoints = [];
+    section.points.forEach((point, pi) => {
+      const pointId = String(point?.id ?? `${sectionId}-p${pad2(pi + 1)}`).trim();
+      const pointName = String(point?.name ?? '').trim();
+      if (!pointId) fail(`section「${sectionTitle}」第 ${pi + 1} 个 point 缺少 id（${source}）`);
+      if (!pointName) fail(`section「${sectionTitle}」第 ${pi + 1} 个 point 缺少 name（${source}）`);
+      if (pointIds.has(pointId)) fail(`deck 里 point id 重复：${pointId}（${source}）`);
+      pointIds.add(pointId);
+      const item = {
+        id: pointId,
+        name: pointName,
+        summary: String(point.summary ?? '').trim(),
+        section: sectionId,
+        sectionTitle,
+      };
+      sectionPoints.push({ id: pointId, name: pointName, summary: item.summary });
+      points.push(item);
     });
+    sections.push({ id: sectionId, title: sectionTitle, points: sectionPoints });
   });
+
+  const types = Array.isArray(raw.questionTypes)
+    ? raw.questionTypes.map((t) => String(t).trim()).filter(Boolean)
+    : [];
   return {
-    id: String(raw.id ?? '').trim(),
-    name: String(raw.name ?? '').trim(),
+    id: String(raw.id ?? '').trim() || 'deck',
+    title: String(raw.title ?? '').trim(),
     subject: String(raw.subject ?? '').trim(),
-    outline,
+    level: String(raw.level ?? '').trim(),
+    description: String(raw.description ?? '').trim(),
+    questionTypes: types.length ? [...new Set(types)] : DEFAULT_QUESTION_TYPES,
+    sections,
+    points,
   };
 }
 
-/** 读取一份考点大纲文件 */
-function readPreset(file) {
-  const raw = readJSONFile(path.resolve(file), '考点大纲');
-  const preset = flattenPreset(raw, file);
-  if (!preset.name) fail(`考点大纲缺少 name（${file}）`);
-  return preset;
-}
-
-/** 按考试类型取大纲；custom 允许没有大纲（开放范围） */
-function loadPresetFor(examId, flags) {
-  if (examId === 'custom') {
-    if (typeof flags.preset === 'string') {
-      return { ...readPreset(flags.preset), source: path.resolve(flags.preset) };
-    }
-    return { id: 'custom', name: '', subject: '', outline: [], source: null };
-  }
-  const file = presetFileFor(examId);
-  const preset = readPreset(file);
-  return { ...preset, source: `presets/${examId}.json` };
+/** 读一份 deck 文件 */
+function readDeck(file) {
+  const raw = readJSONFile(path.resolve(file), 'deck');
+  const deck = flattenDeck(raw, file);
+  if (!deck.title) fail(`deck 缺少 title（${file}）`);
+  return deck;
 }
 
 // ---------------------------------------------------------------- 状态文件
 
-/** 空考点统计 */
-function emptyTopicStats() {
+/** 空 point 统计 */
+function emptyPointStats() {
   return { attempts: 0, correct: 0, wrong: 0, lastSeenAt: null };
 }
 
-/** 新建状态对象 */
-function newState({ examId, preset, baseline, strict }) {
+/** 新建状态对象（deck 内容快照进状态，之后与 deck 文件不再联动） */
+function newState({ deck, deckSource, baseline, strict }) {
   const now = new Date().toISOString();
-  const topics = {};
-  for (const topic of preset.outline) topics[topic.id] = emptyTopicStats();
-  const examName = preset.name || '自定义考试（请在 --name 里写清科目）';
+  const points = {};
+  for (const point of deck.points) points[point.id] = emptyPointStats();
   return {
-    schema: 'exam-coach/state',
+    schema: 'quiz-engine/state',
     version: STATE_VERSION,
     createdAt: now,
     updatedAt: now,
-    exam: {
-      id: examId,
-      name: examName,
-      subject: preset.subject,
-      presetSource: preset.source,
-      // 有大纲就锁定范围（范围校验生效）；自定义且无大纲则为开放范围
-      outlineLocked: preset.outline.length > 0,
+    deck: {
+      id: deck.id,
+      title: deck.title,
+      subject: deck.subject,
+      level: deck.level,
+      description: deck.description,
+      source: deckSource,
+      questionTypes: deck.questionTypes,
+      sections: deck.sections,
     },
     settings: {
       baselineQuestions: baseline,
       currentQuestions: baseline,
       strictScoring: strict,
+      questionTypes: deck.questionTypes,
     },
-    outline: preset.outline,
-    topics,
+    points,
     rounds: [],
     cards: {},
   };
 }
 
-/** 读取状态；缺字段的旧状态补默认值，版本不符直接拒绝 */
+/** 读取状态；缺字段补默认值，版本不符直接拒绝 */
 function loadState(statePath) {
   if (!fs.existsSync(statePath)) {
-    fail(`状态文件不存在：${statePath}\n先运行：node coach.mjs init --exam <类型> --state ${statePath}`);
+    fail(`状态文件不存在：${statePath}\n先运行：node quiz.mjs init --deck <deck.json> --state ${statePath}`);
   }
   const state = readJSONFile(statePath, '状态文件');
   if (state.version !== STATE_VERSION) {
     fail(`状态文件版本是 ${state.version}，本工具只支持 ${STATE_VERSION}：${statePath}`);
   }
-  state.topics ??= {};
+  state.points ??= {};
   state.rounds ??= [];
   state.cards ??= {};
-  state.outline ??= [];
+  state.deck ??= { id: 'unknown', title: '未知 deck', subject: '', level: '', sections: [] };
+  state.deck.sections ??= [];
+  state.deck.questionTypes ??= DEFAULT_QUESTION_TYPES;
   state.settings ??= {};
   state.settings.baselineQuestions ??= DEFAULT_QUESTION_COUNT;
   state.settings.currentQuestions ??= state.settings.baselineQuestions;
   state.settings.strictScoring ??= true;
+  state.settings.questionTypes ??= state.deck.questionTypes;
   return state;
 }
 
@@ -346,6 +374,28 @@ function loadState(statePath) {
 function saveState(statePath, state) {
   state.updatedAt = new Date().toISOString();
   writeJSONFile(statePath, state);
+}
+
+/** 在状态的 deck 快照里按 id 或考点名找 point */
+function findPoint(state, raw) {
+  const wanted = String(raw).trim();
+  if (!wanted) return null;
+  for (const section of state.deck.sections) {
+    for (const point of section.points) {
+      if (point.id === wanted) {
+        return { ...point, section: section.id, sectionTitle: section.title };
+      }
+    }
+  }
+  const lower = wanted.toLowerCase();
+  for (const section of state.deck.sections) {
+    for (const point of section.points) {
+      if (point.name === wanted || point.name.toLowerCase() === lower) {
+        return { ...point, section: section.id, sectionTitle: section.title };
+      }
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- 答案与得分
@@ -362,7 +412,7 @@ function uniqUpperList(values) {
 
 /**
  * 归一化答案：接受 ["A","B"]、"A"、"AB"、"A,B"、"A、B"。
- * 题干/答案里出现多字母选项（如 A1）时请用数组或分隔符，避免 "AB" 被拆成 A、B。
+ * 多字母选项（如 A1）请用数组或分隔符，避免 "AB" 被拆成 A、B。
  */
 function normalizeAnswerList(value) {
   if (value == null) return [];
@@ -446,42 +496,7 @@ function sm2Review(previous, quality, today) {
   return { ease, interval, repetitions, due: addDays(today, interval), lastReviewedAt: today, quality };
 }
 
-// ---------------------------------------------------------------- 考点范围校验
-
-/**
- * 把题目里的 topic（考点 id 或考点名）解析成大纲条目。
- * 有大纲时严格校验：范围外的考点直接拒绝（协议第一条：范围锁定）。
- * 自定义且无大纲时是开放范围，允许新考点，记录时会补进大纲。
- */
-function resolveTopicForRecord(state, raw) {
-  const outline = state.outline ?? [];
-  const wanted = String(raw).trim();
-  if (outline.length === 0) {
-    return {
-      id: wanted,
-      name: wanted,
-      summary: '',
-      chapter: 'custom',
-      chapterTitle: '自定义范围',
-      open: true,
-    };
-  }
-  const byId = outline.find((t) => t.id === wanted);
-  if (byId) return byId;
-  const lower = wanted.toLowerCase();
-  const byName =
-    outline.find((t) => t.name === wanted) ?? outline.find((t) => t.name.toLowerCase() === lower);
-  if (byName) return byName;
-  const sample = outline.slice(0, 8).map((t) => t.id).join(' / ');
-  fail(
-    `考点「${wanted}」不在「${state.exam.name}」的考试范围内（范围锁定）。\n` +
-      `大纲考点 id 示例：${sample} … 共 ${outline.length} 个，用 plan 查看全部。\n` +
-      '协议要求：只出当前考试/科目范围内的题，范围外的题拒答。',
-    2,
-  );
-}
-
-// ---------------------------------------------------------------- 轮次输入
+// ---------------------------------------------------------------- 轮次输入与校验
 
 /** 解析 --round：JSON 字符串、@文件、或裸文件路径；也允许直接给题目数组 */
 function parseRoundInput(raw) {
@@ -501,52 +516,140 @@ function parseRoundInput(raw) {
     fail(`--round 不是合法 JSON：${err.message}`, 2);
   }
   if (Array.isArray(parsed)) parsed = { questions: parsed };
-  if (!parsed || !Array.isArray(parsed.questions)) fail('--round JSON 需要 questions 数组', 2);
+  if (!parsed || typeof parsed !== 'object') fail('--round JSON 必须是对象或题目数组', 2);
   return parsed;
 }
 
-/** 归一化并校验一道题；范围/解析失败直接退出 */
-function normalizeQuestion(state, raw, index, opts) {
-  const where = `第 ${index + 1} 题`;
-  if (!raw || typeof raw !== 'object') fail(`${where} 不是对象`, 2);
-  const stem = String(raw.stem ?? raw.question ?? raw.title ?? '').trim();
-  if (!stem) fail(`${where} 缺少题干 stem`, 2);
-  const topicRaw = String(raw.topic ?? raw.topicId ?? raw.tag ?? '').trim();
-  if (!topicRaw) fail(`${where} 缺少考点 topic（写考点 id 或考点名）`, 2);
-  const topic = resolveTopicForRecord(state, topicRaw);
-  const answer = normalizeAnswerList(raw.answer ?? raw.correctAnswer ?? raw.correct);
-  if (answer.length === 0) fail(`${where} 缺少正确答案 answer（如 ["A"]、["A","C"] 或 "AC"）`, 2);
-  const userAnswer = normalizeAnswerList(raw.userAnswer ?? raw.userAnswerKeys ?? raw.selected ?? []);
-  const options = normalizeOptions(raw.options ?? raw.choices);
-  if (options.length > 0) {
-    const keys = new Set(options.map((o) => o.key).filter(Boolean));
-    const missing = answer.filter((k) => !keys.has(k));
-    if (missing.length > 0) {
-      fail(`${where} 的正确答案 ${missing.join('、')} 不在选项里（现有选项 ${[...keys].join('、')}）`, 2);
-    }
-  }
-  if (raw.verified !== true && !opts.allowUnverified) {
-    fail(
-      `${where} 未通过双遍校验：verified 必须是 true。\n` +
-        '协议要求：出题后先独立验算/查规章/算数，标记 verified: true 才能出给自己做；未验证的题不出。\n' +
-        '确实要记录未验证的题，加 --allow-unverified。',
-      2,
+/**
+ * 校验一轮题目：范围（point 必须在 deck 里）、答案明确、verified: true、题干不重复。
+ * 返回 { questions, problems, warnings, expectedRound }；problems 非空就说明这一轮不能录。
+ */
+function validateRound(state, input) {
+  const problems = [];
+  const warnings = [];
+  const add = (index, code, message) => problems.push({ index, code, message });
+  const expectedRound = state.rounds.length + 1;
+
+  if (input.round != null && Number(input.round) !== expectedRound) {
+    add(
+      null,
+      'ROUND_MISMATCH',
+      `round=${input.round} 与状态里的下一轮 ${expectedRound} 不一致（可能同一轮记了两次）`,
     );
   }
-  return {
-    key: questionKey(stem),
-    id: raw.id != null ? String(raw.id) : null,
-    stem,
-    type: String(raw.type ?? (answer.length > 1 ? 'multiple' : 'single')).trim(),
-    topic: topic.id,
-    topicName: topic.name,
-    topicMeta: topic, // 只在本次记录里用，不落盘（落盘时显式挑字段）
-    options,
-    answer,
-    userAnswer,
-    explanation: String(raw.explanation ?? raw.analysis ?? '').trim(),
-    verified: raw.verified === true,
-  };
+
+  const rawQuestions = Array.isArray(input.questions) ? input.questions : null;
+  if (!rawQuestions || rawQuestions.length === 0) {
+    add(null, 'NO_QUESTIONS', 'round.questions 必须是非空数组');
+    return { questions: [], problems, warnings, expectedRound };
+  }
+
+  const questions = [];
+  const seenStems = new Map();
+  rawQuestions.forEach((raw, i) => {
+    const index = i + 1;
+    const where = `第 ${index} 题`;
+    if (!raw || typeof raw !== 'object') {
+      add(index, 'NOT_OBJECT', `${where}不是对象`);
+      return;
+    }
+
+    const stem = String(raw.stem ?? raw.question ?? raw.title ?? '').trim();
+    if (!stem) add(index, 'MISSING_STEM', `${where}缺少题干 stem`);
+
+    const pointRaw = String(raw.point ?? raw.pointId ?? raw.topic ?? '').trim();
+    let point = null;
+    if (!pointRaw) {
+      add(index, 'MISSING_POINT', `${where}缺少 point（deck 里的考点 id 或考点名）`);
+    } else {
+      point = findPoint(state, pointRaw);
+      if (!point) {
+        add(
+          index,
+          'POINT_OUT_OF_DECK',
+          `${where}的考点「${pointRaw}」不在 deck「${state.deck.title}」里（范围锁定，范围外拒收）`,
+        );
+      }
+    }
+
+    const answer = normalizeAnswerList(raw.answer ?? raw.correctAnswer ?? raw.correct);
+    if (answer.length === 0) {
+      add(index, 'MISSING_ANSWER', `${where}缺少正确答案 answer（如 ["A"]、["A","C"] 或 "AC"）`);
+    }
+    const userAnswer = normalizeAnswerList(raw.userAnswer ?? raw.userAnswerKeys ?? raw.selected ?? []);
+    const options = normalizeOptions(raw.options ?? raw.choices);
+    const optionKeys = new Set(options.map((o) => o.key).filter(Boolean));
+    if (options.length > 0) {
+      const missing = answer.filter((k) => !optionKeys.has(k));
+      if (missing.length > 0) {
+        add(
+          index,
+          'ANSWER_NOT_IN_OPTIONS',
+          `${where}的正确答案 ${missing.join('、')} 不在选项里（现有选项 ${[...optionKeys].join('、')}）`,
+        );
+      }
+      const bad = userAnswer.filter((k) => !optionKeys.has(k));
+      if (bad.length > 0) {
+        add(index, 'USER_ANSWER_NOT_IN_OPTIONS', `${where}的作答 ${bad.join('、')} 不在选项里`);
+      }
+    }
+
+    if (raw.verified !== true) {
+      add(
+        index,
+        'UNVERIFIED',
+        `${where}未通过双遍校验：verified 必须是 true（出题后先独立验算/查规章，未验证的题不出）`,
+      );
+    }
+
+    const type = String(raw.type ?? (answer.length > 1 ? 'multiple' : 'single')).trim();
+    if (type && !state.settings.questionTypes.includes(type)) {
+      warnings.push({
+        index,
+        code: 'TYPE_NOT_IN_DECK',
+        message: `${where}的题型「${type}」不在 deck 的题型列表 ${state.settings.questionTypes.join('/')} 里`,
+      });
+    }
+
+    if (stem) {
+      const key = questionKey(stem);
+      if (seenStems.has(key)) {
+        add(
+          index,
+          'DUPLICATE_STEM',
+          `${where}与第 ${seenStems.get(key)} 题题干重复（会撞到同一张错题卡，请改成不同的题）`,
+        );
+      } else {
+        seenStems.set(key, index);
+      }
+    }
+
+    questions.push({
+      index,
+      key: stem ? questionKey(stem) : '',
+      id: raw.id != null ? String(raw.id) : null,
+      stem,
+      type,
+      point: point?.id ?? pointRaw,
+      pointName: point?.name ?? '',
+      section: point?.section ?? '',
+      sectionTitle: point?.sectionTitle ?? '',
+      options,
+      answer,
+      userAnswer,
+      explanation: String(raw.explanation ?? raw.analysis ?? '').trim(),
+      verified: raw.verified === true,
+    });
+  });
+
+  return { questions, problems, warnings, expectedRound };
+}
+
+/** 统计题型分布 */
+function typeCounts(questions) {
+  const counts = {};
+  for (const question of questions) counts[question.type] = (counts[question.type] ?? 0) + 1;
+  return Object.entries(counts).map(([type, count]) => ({ type, count }));
 }
 
 // ---------------------------------------------------------------- 复习队列
@@ -562,8 +665,9 @@ function dueReviewCards(state, today) {
 function dueSummary(card, today) {
   return {
     key: card.key,
-    topic: card.topic,
-    topicName: card.topicName,
+    point: card.point,
+    pointName: card.pointName,
+    section: card.section,
     stem: card.stem,
     due: card.sm2.due,
     overdueDays: Math.max(0, dayDiff(today, card.sm2.due)),
@@ -575,86 +679,123 @@ function dueSummary(card, today) {
 
 // ---------------------------------------------------------------- 统计表
 
-/** 大纲里每个考点的覆盖/薄弱情况（未见过的考点也列出来，attempts=0） */
-function topicRows(state) {
-  const rows = state.outline.map((topic) => {
-    const stat = state.topics[topic.id] ?? emptyTopicStats();
-    const attempts = stat.attempts ?? 0;
-    const correct = stat.correct ?? 0;
-    const wrong = stat.wrong ?? 0;
-    return {
-      topic: topic.id,
-      name: topic.name,
-      chapter: topic.chapter,
-      chapterTitle: topic.chapterTitle,
-      attempts,
-      correct,
-      wrong,
-      errorRate: attempts ? round2(wrong / attempts) : 0,
-      accuracy: attempts ? round2(correct / attempts) : 0,
-      lastSeenAt: stat.lastSeenAt ?? null,
-    };
-  });
+/** deck 里每个 point 的覆盖/薄弱情况（没做过也列出来，attempts=0） */
+function pointRows(state) {
+  const rows = [];
+  for (const section of state.deck.sections) {
+    for (const point of section.points) {
+      const stat = state.points[point.id] ?? emptyPointStats();
+      const attempts = stat.attempts ?? 0;
+      const correct = stat.correct ?? 0;
+      const wrong = stat.wrong ?? 0;
+      rows.push({
+        point: point.id,
+        name: point.name,
+        section: section.id,
+        sectionTitle: section.title,
+        attempts,
+        correct,
+        wrong,
+        errorRate: attempts ? round2(wrong / attempts) : 0,
+        accuracy: attempts ? round2(correct / attempts) : 0,
+        lastSeenAt: stat.lastSeenAt ?? null,
+      });
+    }
+  }
   return rows;
 }
 
 /** 薄弱度排序：错题率高的在前，同率比错题数，再按 id 稳定排序 */
 function byWeakness(a, b) {
-  return b.errorRate - a.errorRate || b.wrong - a.wrong || a.topic.localeCompare(b.topic);
+  return b.errorRate - a.errorRate || b.wrong - a.wrong || a.point.localeCompare(b.point);
 }
 
-// ---------------------------------------------------------------- 子命令：presets
+/**
+ * 题型配比：单选权重 3、多选权重 2、其他 1，按权重比例分配，
+ * 余数从权重高的题型开始补，保证各题型数量之和 = 本轮题量。
+ */
+function buildTypeMix(types, questionCount) {
+  const weightOf = (type) => (type === 'single' ? 3 : type === 'multiple' ? 2 : 1);
+  const list = types.map((type, i) => ({ type, weight: weightOf(type), count: 0, i }));
+  const totalWeight = list.reduce((sum, item) => sum + item.weight, 0) || 1;
+  let assigned = 0;
+  for (const item of list) {
+    item.count = Math.floor((questionCount * item.weight) / totalWeight);
+    assigned += item.count;
+  }
+  const order = [...list].sort((a, b) => b.weight - a.weight || a.i - b.i);
+  let k = 0;
+  while (assigned < questionCount) {
+    order[k % order.length].count += 1;
+    assigned += 1;
+    k += 1;
+  }
+  return list.map(({ type, count }) => ({ type, count }));
+}
 
-function cmdPresets() {
-  const items = EXAM_IDS.filter((id) => id !== 'custom').map((id) => {
-    const file = presetFileFor(id);
-    if (!fs.existsSync(file)) return { id, available: false, file };
-    const preset = readPreset(file);
-    return {
-      id,
-      available: true,
-      name: preset.name,
-      subject: preset.subject,
-      chapters: new Set(preset.outline.map((t) => t.chapter)).size,
-      topics: preset.outline.length,
-      file: path.relative(process.cwd(), file).replaceAll('\\', '/'),
-    };
+// ---------------------------------------------------------------- 子命令：decks
+
+function cmdDecks(flags) {
+  const dir = typeof flags.dir === 'string' ? path.resolve(flags.dir) : DECK_DIR;
+  if (!fs.existsSync(dir)) fail(`deck 目录不存在：${dir}`, 1);
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => name.toLowerCase().endsWith('.json'))
+    .sort();
+  const decks = files.map((name) => {
+    const file = path.join(dir, name);
+    try {
+      const deck = readDeck(file);
+      return {
+        id: deck.id,
+        file: displayPath(file),
+        title: deck.title,
+        subject: deck.subject,
+        level: deck.level,
+        questionTypes: deck.questionTypes,
+        sections: deck.sections.length,
+        points: deck.points.length,
+      };
+    } catch (err) {
+      return { file: displayPath(file), error: String(err.message ?? err) };
+    }
   });
-  printJSON({ presets: items });
+  printJSON({ deckDir: displayPath(dir), decks });
 }
 
 // ---------------------------------------------------------------- 子命令：init
 
 function cmdInit(flags) {
-  const examId = flags.exam;
-  if (!examId) fail('init 需要 --exam <publishing-basic|publishing-practice|custom>', 2);
-  if (!EXAM_IDS.includes(String(examId))) {
-    fail(`未知考试类型：${examId}；可选 ${EXAM_IDS.join(' / ')}`, 2);
-  }
+  if (!flags.deck) fail('init 需要 --deck <deck.json|内置 deck id>', 2);
   const statePath = resolveStatePath(flags);
   if (fs.existsSync(statePath) && !boolFlag(flags, 'force', false)) {
     fail(`状态文件已存在：${statePath}\n确认要重建就加 --force（旧文件会被覆盖）`, 2);
   }
-
   const baseline = intFlag(flags, 'baseline', DEFAULT_QUESTION_COUNT);
   if (baseline < MIN_QUESTION_COUNT) fail(`--baseline 不能小于 ${MIN_QUESTION_COUNT}`, 2);
   const strict = boolFlag(flags, 'strict', true);
 
-  const preset = loadPresetFor(String(examId), flags);
-  if (typeof flags.name === 'string' && flags.name.trim()) preset.name = flags.name.trim();
-
-  const state = newState({ examId: String(examId), preset, baseline, strict });
+  const deckPath = resolveDeckPath(flags.deck);
+  const deck = readDeck(deckPath);
+  const state = newState({ deck, deckSource: displayPath(deckPath), baseline, strict });
   saveState(statePath, state);
   printJSON({
     created: true,
     statePath,
-    exam: state.exam,
+    deck: {
+      id: state.deck.id,
+      title: state.deck.title,
+      subject: state.deck.subject,
+      level: state.deck.level,
+      source: state.deck.source,
+      questionTypes: state.deck.questionTypes,
+    },
     baselineQuestions: baseline,
     currentQuestions: baseline,
     strictScoring: strict,
-    chapters: new Set(state.outline.map((t) => t.chapter)).size,
-    topics: state.outline.length,
-    next: `node coach.mjs plan --state ${flags.state ?? DEFAULT_STATE_PATH}`,
+    sections: state.deck.sections.length,
+    points: deck.points.length,
+    next: `node quiz.mjs plan --state ${flags.state ?? DEFAULT_STATE_PATH}`,
   });
 }
 
@@ -665,9 +806,9 @@ function buildPlan(state, statePath, flags) {
   const today = todayISO();
   const roundNumber = state.rounds.length + 1;
   const questionCount = state.settings.currentQuestions;
+  const strict = state.settings.strictScoring !== false;
   const lastRound = state.rounds[state.rounds.length - 1] ?? null;
   const limit = Math.max(1, intFlag(flags, 'limit', 20));
-  const strict = state.settings.strictScoring !== false;
 
   // 建议题量的来历，写清楚，agent 不用猜
   let questionCountReason;
@@ -679,46 +820,60 @@ function buildPlan(state, statePath, flags) {
     questionCountReason = `上一轮 ${lastRound.correctCount}/${lastRound.questionCount} 未满分，题量维持 ${questionCount}（不下降）`;
   }
 
-  const rows = topicRows(state);
+  const rows = pointRows(state);
   const covered = rows.filter((r) => r.attempts > 0);
   const uncovered = rows.filter((r) => r.attempts === 0);
   const weak = rows.filter((r) => r.attempts > 0 && r.wrong > 0).sort(byWeakness);
   const due = dueReviewCards(state, today).slice(0, limit).map((c) => dueSummary(c, today));
 
-  // 下一轮聚焦考点：到期错题 > 薄弱考点 > 未覆盖考点
+  // section 维度的覆盖情况
+  const sectionCoverage = state.deck.sections.map((section) => {
+    const inSection = rows.filter((r) => r.section === section.id);
+    return {
+      section: section.id,
+      title: section.title,
+      points: inSection.length,
+      covered: inSection.filter((r) => r.attempts > 0).length,
+      weak: inSection.filter((r) => r.wrong > 0).length,
+    };
+  });
+
+  // 下一轮聚焦 point：到期错题 > 薄弱点 > 未覆盖点
   const focus = [];
   const seen = new Set();
-  const addFocus = (topicId, why, priority) => {
-    if (!topicId || seen.has(topicId)) return;
-    const meta = state.outline.find((t) => t.id === topicId);
-    seen.add(topicId);
+  const addFocus = (row, why, priority) => {
+    if (!row || seen.has(row.point)) return;
+    seen.add(row.point);
     focus.push({
-      topic: topicId,
-      name: meta?.name ?? topicId,
-      chapter: meta?.chapter ?? '',
-      chapterTitle: meta?.chapterTitle ?? '',
+      point: row.point,
+      name: row.name,
+      section: row.section,
+      sectionTitle: row.sectionTitle,
       why,
       priority,
     });
   };
-  for (const card of due) addFocus(card.topic, `错题到期复习（应复习日 ${card.due}）`, 1);
-  for (const row of weak.slice(0, 5)) {
-    addFocus(row.topic, `错题率 ${Math.round(row.errorRate * 100)}%（${row.wrong}/${row.attempts}）`, 2);
+  for (const card of due) {
+    addFocus(rows.find((r) => r.point === card.point), `错题到期复习（应复习日 ${card.due}）`, 1);
   }
-  for (const row of uncovered) addFocus(row.topic, '尚未覆盖', 3);
+  for (const row of weak.slice(0, 5)) {
+    addFocus(row, `错题率 ${Math.round(row.errorRate * 100)}%（${row.wrong}/${row.attempts}）`, 2);
+  }
+  for (const row of uncovered) addFocus(row, '尚未覆盖', 3);
   const focusCap = Math.max(3, Math.round(questionCount / 2));
-  const focusTrimmed = focus.slice(0, focusCap);
+  const focusPoints = focus.slice(0, focusCap);
 
   const stateArg = flags.state ?? DEFAULT_STATE_PATH;
   return {
-    schema: 'exam-coach/plan',
+    schema: 'quiz-engine/plan',
     version: VERSION,
     generatedAt: new Date().toISOString(),
     statePath,
-    exam: {
-      id: state.exam.id,
-      name: state.exam.name,
-      subject: state.exam.subject,
+    deck: {
+      id: state.deck.id,
+      title: state.deck.title,
+      subject: state.deck.subject,
+      level: state.deck.level,
     },
     roundNumber,
     questionCount,
@@ -730,30 +885,33 @@ function buildPlan(state, statePath, flags) {
         ? '严格模式：多选全对才得分（与正式考试一致，无部分分）'
         : '宽松模式：按 (选对-选错)/正确项数 给部分分',
     },
-    scope: {
-      exam: state.exam.id,
-      locked: state.exam.outlineLocked === true,
-      topicCount: rows.length,
+    coverage: {
+      sectionCount: state.deck.sections.length,
+      pointCount: rows.length,
       coveredCount: covered.length,
-      focus: focusTrimmed,
-      outOfScope: '拒答：只出当前考试/科目范围内的题',
+      sections: sectionCoverage,
     },
-    coveredTopics: covered,
-    uncoveredTopics: uncovered.map((r) => ({
-      topic: r.topic,
+    focus: {
+      sections: [...new Set(focusPoints.map((p) => p.section))],
+      points: focusPoints,
+    },
+    uncoveredPoints: uncovered.map((r) => ({
+      point: r.point,
       name: r.name,
-      chapter: r.chapter,
-      chapterTitle: r.chapterTitle,
+      section: r.section,
+      sectionTitle: r.sectionTitle,
     })),
-    weakTopics: weak,
+    weakPoints: weak,
     dueReviews: due,
+    typeMix: buildTypeMix(state.settings.questionTypes, questionCount),
     protocol: {
-      scopeLocked: state.exam.outlineLocked === true,
+      scopeLocked: true,
       requireVerified: true,
       explainEveryOption: true,
       noPartialCredit: strict,
-      recordCommand: `node coach.mjs record --state ${stateArg} --round '<本轮结果.json>'`,
-      exportCommand: `node coach.mjs export --state ${stateArg} --format anki --out state/wrongbook.csv`,
+      checkCommand: `node quiz.mjs check --state ${stateArg} --round '<本轮.json>'`,
+      recordCommand: `node quiz.mjs record --state ${stateArg} --round '<本轮.json>'`,
+      exportCommand: `node quiz.mjs export --state ${stateArg} --format anki --out state/wrongbook.csv`,
     },
   };
 }
@@ -764,27 +922,49 @@ function cmdPlan(flags) {
   printJSON(buildPlan(state, statePath, flags));
 }
 
+// ---------------------------------------------------------------- 子命令：check
+
+function cmdCheck(flags) {
+  const statePath = resolveStatePath(flags);
+  const state = loadState(statePath);
+  if (!flags.round) fail('check 需要 --round <json | @file | file>', 2);
+  const input = parseRoundInput(flags.round);
+  const { questions, problems, warnings, expectedRound } = validateRound(state, input);
+  const ok = problems.length === 0;
+  printJSON({
+    schema: 'quiz-engine/check',
+    ok,
+    statePath,
+    deck: { id: state.deck.id, title: state.deck.title },
+    roundNumber: expectedRound,
+    questionCount: questions.length,
+    points: [...new Set(questions.map((q) => q.point).filter(Boolean))],
+    types: typeCounts(questions),
+    problems,
+    warnings,
+  });
+  if (!ok) process.exit(2);
+}
+
 // ---------------------------------------------------------------- 子命令：record
 
 function cmdRecord(flags) {
   const statePath = resolveStatePath(flags);
   const state = loadState(statePath);
   if (!flags.round) fail('record 需要 --round <json | @file | file>', 2);
-
   const input = parseRoundInput(flags.round);
-  const allowUnverified = boolFlag(flags, 'allow-unverified', false);
-  const questions = input.questions.map((q, i) =>
-    normalizeQuestion(state, q, i, { allowUnverified }),
-  );
-  if (questions.length === 0) fail('这一轮没有任何题目', 2);
-
-  const expectedRound = state.rounds.length + 1;
-  if (input.round != null && Number(input.round) !== expectedRound) {
-    fail(
-      `--round 里的 round=${input.round} 与状态的下一轮 ${expectedRound} 不一致` +
-        '（可能是同一轮记了两次；确认后删掉 round 字段再提交）',
-      2,
-    );
+  const { questions, problems, warnings, expectedRound } = validateRound(state, input);
+  if (problems.length > 0) {
+    // 校验不过就不写状态：先列出问题，让人/agent 改完再用 check 确认
+    printJSON({
+      schema: 'quiz-engine/record',
+      recorded: false,
+      statePath,
+      roundNumber: expectedRound,
+      problems,
+      warnings,
+    });
+    process.exit(2);
   }
 
   const strict = state.settings.strictScoring !== false;
@@ -798,21 +978,10 @@ function cmdRecord(flags) {
   const scoreSum = round2(questions.reduce((sum, q) => sum + q.result.score, 0));
   const fullMarks = correctCount === questionCount;
 
-  // 2) 考点覆盖
+  // 2) point 覆盖
   for (const question of questions) {
-    const meta = question.topicMeta;
-    if (!state.topics[meta.id]) state.topics[meta.id] = emptyTopicStats();
-    if (!state.outline.some((t) => t.id === meta.id)) {
-      // 自定义开放范围：新考点补进大纲，plan / export 才能按章节分组
-      state.outline.push({
-        id: meta.id,
-        name: meta.name,
-        summary: meta.summary ?? '',
-        chapter: meta.chapter,
-        chapterTitle: meta.chapterTitle,
-      });
-    }
-    const stat = state.topics[meta.id];
+    if (!state.points[question.point]) state.points[question.point] = emptyPointStats();
+    const stat = state.points[question.point];
     stat.attempts += 1;
     if (question.result.correct) stat.correct += 1;
     else stat.wrong += 1;
@@ -840,8 +1009,9 @@ function cmdRecord(flags) {
     const card = existing ?? {
       key: question.key,
       questionId: question.id,
-      topic: question.topic,
-      topicName: question.topicName,
+      point: question.point,
+      pointName: question.pointName,
+      section: question.section,
       stem: question.stem,
       type: question.type,
       options: question.options,
@@ -857,8 +1027,9 @@ function cmdRecord(flags) {
     };
     // 每次记录都以最新版本刷新题面，agent 改过解析也能同步
     card.questionId = question.id ?? card.questionId;
-    card.topic = question.topic;
-    card.topicName = question.topicName;
+    card.point = question.point;
+    card.pointName = question.pointName;
+    card.section = question.section;
     card.stem = question.stem;
     card.type = question.type;
     card.options = question.options;
@@ -896,14 +1067,18 @@ function cmdRecord(flags) {
     fullMarks,
     questionCountBefore,
     nextQuestionCount,
-    topics: [...new Set(questions.map((q) => q.topic))],
+    sections: [...new Set(questions.map((q) => q.section).filter(Boolean))],
+    points: [...new Set(questions.map((q) => q.point))],
+    types: typeCounts(questions),
     questions: questions.map((q) => ({
       key: q.key,
       id: q.id,
       stem: q.stem,
       type: q.type,
-      topic: q.topic,
-      topicName: q.topicName,
+      point: q.point,
+      pointName: q.pointName,
+      section: q.section,
+      sectionTitle: q.sectionTitle,
       options: q.options,
       answer: q.answer,
       userAnswer: q.userAnswer,
@@ -920,7 +1095,7 @@ function cmdRecord(flags) {
 
   const openCards = Object.values(state.cards).filter((c) => c.masteredAt == null);
   printJSON({
-    schema: 'exam-coach/record',
+    schema: 'quiz-engine/record',
     recorded: true,
     statePath,
     round: expectedRound,
@@ -930,12 +1105,11 @@ function cmdRecord(flags) {
     accuracy: roundEntry.accuracy,
     strictScoring: strict,
     fullMarks,
+    types: roundEntry.types,
     questionCountChange: {
       previous: questionCountBefore,
       next: nextQuestionCount,
-      reason: fullMarks
-        ? '本轮满分，题量 +1'
-        : '本轮未满分，题量不变（单向递增，不下降）',
+      reason: fullMarks ? '本轮满分，题量 +1' : '本轮未满分，题量不变（单向递增，不下降）',
     },
     wrongBook: {
       created: touched.created,
@@ -944,7 +1118,8 @@ function cmdRecord(flags) {
       openCount: openCards.length,
     },
     dueReviewsNow: dueReviewCards(state, today).slice(0, 5).map((c) => dueSummary(c, today)),
-    next: `node coach.mjs plan --state ${flags.state ?? DEFAULT_STATE_PATH}`,
+    warnings,
+    next: `node quiz.mjs plan --state ${flags.state ?? DEFAULT_STATE_PATH}`,
   });
 }
 
@@ -954,19 +1129,41 @@ function cmdStats(flags) {
   const statePath = resolveStatePath(flags);
   const state = loadState(statePath);
   const today = todayISO();
-  const rows = topicRows(state).sort(byWeakness);
+  const rows = pointRows(state).sort(byWeakness);
   const totalQuestions = state.rounds.reduce((sum, r) => sum + r.questionCount, 0);
   const totalCorrect = state.rounds.reduce((sum, r) => sum + r.correctCount, 0);
   const totalScore = round2(state.rounds.reduce((sum, r) => sum + (r.scoreSum ?? r.correctCount), 0));
   const cards = Object.values(state.cards);
   const strict = state.settings.strictScoring !== false;
 
+  // section 维度汇总，便于看「哪一章最弱」
+  const sections = state.deck.sections.map((section) => {
+    const inSection = rows.filter((r) => r.section === section.id);
+    const attempts = inSection.reduce((sum, r) => sum + r.attempts, 0);
+    const correct = inSection.reduce((sum, r) => sum + r.correct, 0);
+    const wrong = inSection.reduce((sum, r) => sum + r.wrong, 0);
+    return {
+      section: section.id,
+      title: section.title,
+      points: inSection.length,
+      attempts,
+      correct,
+      wrong,
+      errorRate: attempts ? round2(wrong / attempts) : 0,
+    };
+  }).sort((a, b) => b.errorRate - a.errorRate || b.attempts - a.attempts);
+
   printJSON({
-    schema: 'exam-coach/stats',
+    schema: 'quiz-engine/stats',
     version: VERSION,
     generatedAt: new Date().toISOString(),
     statePath,
-    exam: { id: state.exam.id, name: state.exam.name, subject: state.exam.subject },
+    deck: {
+      id: state.deck.id,
+      title: state.deck.title,
+      subject: state.deck.subject,
+      level: state.deck.level,
+    },
     strictScoring: strict,
     questionCount: state.settings.currentQuestions,
     rounds: state.rounds.length,
@@ -980,7 +1177,8 @@ function cmdStats(flags) {
       mastered: cards.filter((c) => c.masteredAt != null).length,
       due: dueReviewCards(state, today).length,
     },
-    topics: rows,
+    points: rows,
+    sections,
     recentRounds: state.rounds.slice(-5).map((r) => ({
       number: r.number,
       recordedAt: r.recordedAt,
@@ -995,11 +1193,17 @@ function cmdStats(flags) {
 
 // ---------------------------------------------------------------- 子命令：export
 
-/** 导出时的排序：按大纲章节顺序，再按卡片 key */
+/** 导出时的排序：按 deck 的 section/point 顺序，再按卡片 key */
 function cardComparator(state) {
-  const order = new Map(state.outline.map((topic, index) => [topic.id, index]));
-  return (a, b) =>
-    (order.get(a.topic) ?? 1e9) - (order.get(b.topic) ?? 1e9) || a.key.localeCompare(b.key);
+  const order = new Map();
+  let index = 0;
+  for (const section of state.deck.sections) {
+    for (const point of section.points) {
+      order.set(point.id, index);
+      index += 1;
+    }
+  }
+  return (a, b) => (order.get(a.point) ?? 1e9) - (order.get(b.point) ?? 1e9) || a.key.localeCompare(b.key);
 }
 
 /** Anki 字段：换行转 <br>（Anki 默认按 HTML 渲染），避免多行 CSV 字段 */
@@ -1026,9 +1230,7 @@ function renderAnki(state, cards, withHeader) {
   if (withHeader) lines.push(['front', 'back', 'tags'].join(','));
   for (const card of cards) {
     const options = optionLines(card);
-    const front = ankiField(
-      options.length ? `${card.stem}\n\n${options.join('\n')}` : card.stem,
-    );
+    const front = ankiField(options.length ? `${card.stem}\n\n${options.join('\n')}` : card.stem);
     const backParts = [`正确答案：${card.answer.join('')}`];
     if (card.lastUserAnswer && card.lastUserAnswer.length) {
       backParts.push(`你的答案：${card.lastUserAnswer.join('')}`);
@@ -1036,7 +1238,7 @@ function renderAnki(state, cards, withHeader) {
     if (card.explanation) backParts.push('', `解析：${card.explanation}`);
     backParts.push('', `复习日期：${card.sm2?.due ?? ''}（错 ${card.wrongCount} 次）`);
     const back = ankiField(backParts.join('\n'));
-    const tags = ['exam-coach', state.exam.id, `topic::${card.topic}`].join(' ');
+    const tags = ['quiz-engine', state.deck.id, `point::${card.point}`].join(' ');
     lines.push([front, back, tags].map(csvCell).join(','));
   }
   return lines.length ? `${lines.join('\r\n')}\r\n` : '';
@@ -1044,8 +1246,9 @@ function renderAnki(state, cards, withHeader) {
 
 function renderMarkdown(state, cards, meta) {
   const lines = [];
-  lines.push(`# 错题本 · ${state.exam.name}`, '');
-  lines.push(`- 考试类型：\`${state.exam.id}\``);
+  lines.push(`# 错题本 · ${state.deck.title}`, '');
+  lines.push(`- deck：\`${state.deck.id}\``);
+  if (state.deck.subject) lines.push(`- 科目/主题：${state.deck.subject}`);
   lines.push(`- 导出时间：${new Date().toISOString()}`);
   lines.push(`- 导出条目：${cards.length} 道${meta.includeMastered ? '（含已掌握）' : '（只含未掌握）'}`);
   lines.push('');
@@ -1055,41 +1258,56 @@ function renderMarkdown(state, cards, meta) {
     return lines.join('\n');
   }
 
+  // 按 point 分组，再按 section 归拢
   const groups = new Map();
   for (const card of cards) {
-    if (!groups.has(card.topic)) groups.set(card.topic, []);
-    groups.get(card.topic).push(card);
+    if (!groups.has(card.point)) groups.set(card.point, []);
+    groups.get(card.point).push(card);
   }
+  const sections = state.deck.sections;
+  const knownPoints = new Set();
+  for (const section of sections) for (const point of section.points) knownPoints.add(point.id);
 
-  // 按大纲顺序分组；大纲里没有的卡片（自定义范围）放最后
-  const order = [...state.outline];
-  const knownTopics = new Set(state.outline.map((t) => t.id));
-  for (const topicId of groups.keys()) {
-    if (!knownTopics.has(topicId)) {
-      order.push({ id: topicId, name: topicId, chapterTitle: '范围外/自定义考点' });
+  for (const section of sections) {
+    const inSection = section.points.filter((point) => groups.has(point.id));
+    if (inSection.length === 0) continue;
+    lines.push(`## ${section.title}`, '');
+    for (const point of inSection) {
+      const list = groups.get(point.id);
+      lines.push(`### ${point.name}（${list.length} 道）`, '');
+      list.forEach((card, index) => {
+        lines.push(`#### ${index + 1}. \`${card.key}\``, '');
+        lines.push(`**题干**：${card.stem}`, '');
+        const options = optionLines(card);
+        if (options.length) {
+          for (const option of options) lines.push(`- ${option}`);
+          lines.push('');
+        }
+        lines.push(
+          `**正确答案**：${card.answer.join('')} ｜ **你的答案**：${(card.lastUserAnswer ?? []).join('') || '（未答）'}`,
+          '',
+        );
+        if (card.explanation) lines.push(`**解析**：${card.explanation}`, '');
+        lines.push(
+          `**复习**：应复习日 ${card.sm2?.due ?? '—'}（错 ${card.wrongCount} 次，已连续答对 ${card.sm2?.repetitions ?? 0} 次）`,
+          '',
+        );
+        lines.push('---', '');
+      });
     }
   }
 
-  for (const topic of order) {
-    const list = groups.get(topic.id);
-    if (!list || list.length === 0) continue;
-    lines.push(`## ${topic.chapterTitle} · ${topic.name}（${list.length} 道）`, '');
-    list.forEach((card, index) => {
-      lines.push(`### ${index + 1}. \`${card.key}\``, '');
-      lines.push(`**题干**：${card.stem}`, '');
-      const options = optionLines(card);
-      if (options.length) {
-        for (const option of options) lines.push(`- ${option}`);
-        lines.push('');
+  // deck 快照里没有的 point（比如 deck 换过版本）放最后，别让错题消失
+  const orphans = [...groups.keys()].filter((pointId) => !knownPoints.has(pointId));
+  if (orphans.length > 0) {
+    lines.push('## 其他考点（不在当前 deck 里）', '');
+    for (const pointId of orphans) {
+      const list = groups.get(pointId);
+      lines.push(`### ${pointId}（${list.length} 道）`, '');
+      for (const card of list) {
+        lines.push(`- **${card.stem}** ｜ 正确答案：${card.answer.join('')} ｜ 你的答案：${(card.lastUserAnswer ?? []).join('') || '（未答）'}`, '');
       }
-      lines.push(`**正确答案**：${card.answer.join('')} ｜ **你的答案**：${(card.lastUserAnswer ?? []).join('') || '（未答）'}`, '');
-      if (card.explanation) lines.push(`**解析**：${card.explanation}`, '');
-      lines.push(
-        `**复习**：应复习日 ${card.sm2?.due ?? '—'}（错 ${card.wrongCount} 次，已连续答对 ${card.sm2?.repetitions ?? 0} 次）`,
-        '',
-      );
-      lines.push('---', '');
-    });
+    }
   }
   return lines.join('\n');
 }
@@ -1116,7 +1334,7 @@ function cmdExport(flags) {
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, text, 'utf8');
     printJSON({
-      schema: 'exam-coach/export',
+      schema: 'quiz-engine/export',
       exported: true,
       format,
       out,
@@ -1153,12 +1371,21 @@ function cmdConfig(flags) {
     state.settings.baselineQuestions = n;
     changes.baselineQuestions = n;
   }
+  if ('types' in flags) {
+    const types = String(flags.types)
+      .split(/[,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (types.length === 0) fail('--types 需要至少一个题型，如 single,multiple', 2);
+    state.settings.questionTypes = [...new Set(types)];
+    changes.questionTypes = state.settings.questionTypes;
+  }
   if (Object.keys(changes).length === 0) {
-    fail('config 需要至少一个参数：--strict / --questions / --baseline', 2);
+    fail('config 需要至少一个参数：--strict / --questions / --baseline / --types', 2);
   }
 
   saveState(statePath, state);
-  printJSON({ schema: 'exam-coach/config', updated: true, statePath, settings: state.settings, changes });
+  printJSON({ schema: 'quiz-engine/config', updated: true, statePath, settings: state.settings, changes });
 }
 
 // ---------------------------------------------------------------- 入口
@@ -1181,6 +1408,9 @@ function main() {
     case 'plan':
       cmdPlan(flags);
       break;
+    case 'check':
+      cmdCheck(flags);
+      break;
     case 'record':
       cmdRecord(flags);
       break;
@@ -1193,8 +1423,8 @@ function main() {
     case 'config':
       cmdConfig(flags);
       break;
-    case 'presets':
-      cmdPresets();
+    case 'decks':
+      cmdDecks(flags);
       break;
     default:
       fail(`未知子命令：${command}\n\n${USAGE}`, 2);

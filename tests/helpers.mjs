@@ -1,5 +1,5 @@
 /**
- * 测试公共工具：所有用例都通过真实 CLI（node coach.mjs ...）跑，
+ * 测试公共工具：每个用例都通过真实 CLI（node quiz.mjs ...）跑，
  * 不直接 import 内部函数，保证测的是 agent 真正会用的那条路径。
  */
 import { execFileSync } from 'node:child_process';
@@ -7,29 +7,29 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** coach.mjs 的绝对路径（测试文件在 tests/ 下） */
-export const COACH = path.resolve(import.meta.dirname, '..', 'coach.mjs');
+/** quiz.mjs 的绝对路径（测试文件在 tests/ 下） */
+export const QUIZ = path.resolve(import.meta.dirname, '..', 'quiz.mjs');
 
 /** 建一个临时目录，测试用的状态文件都放这里，不碰仓库 */
 export function tmpDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'exam-coach-test-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-engine-test-'));
 }
 
 /**
  * 跑一次 CLI 并返回退出码与输出。
  * 注意：受限沙箱里子进程不能用管道 stdio（EPERM），所以把 stdout/stderr
- * 重定向到临时文件再读回；在普通机器上这样跑同样没问题。
+ * 重定向到临时文件再读回；普通机器上这样跑同样没问题。
  */
 export function run(args, options = {}) {
   const cwd = options.cwd ?? tmpDir();
-  const tag = `ec-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const tag = `qe-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const outFile = path.join(os.tmpdir(), `${tag}.out`);
   const errFile = path.join(os.tmpdir(), `${tag}.err`);
   const outFd = fs.openSync(outFile, 'w');
   const errFd = fs.openSync(errFile, 'w');
   let status = 0;
   try {
-    execFileSync(process.execPath, [COACH, ...args], {
+    execFileSync(process.execPath, [QUIZ, ...args], {
       cwd,
       stdio: ['ignore', outFd, errFd],
     });
@@ -73,11 +73,11 @@ export function todayPlus(days) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
-/** 初始化一份状态，返回 { dir, state } */
-export function initState(exam = 'publishing-basic', extraArgs = []) {
+/** 初始化一份状态，deck 可以给内置 id 或 deck 文件路径；返回 { dir, state } */
+export function initState(deck = 'publishing-basic', extraArgs = []) {
   const dir = tmpDir();
-  const state = path.join(dir, 'coach.json');
-  runJSON(['init', '--exam', exam, '--state', state, ...extraArgs]);
+  const state = path.join(dir, 'quiz.json');
+  runJSON(['init', '--deck', deck, '--state', state, ...extraArgs]);
   return { dir, state };
 }
 
@@ -97,25 +97,25 @@ export function recordRound(dir, state, questions) {
 /** 造一道单选题（默认答对：答案 B） */
 export function question(overrides = {}) {
   return {
-    stem: '默认题干：出版活动的前提是什么？',
-    topic: 'ch01-01',
+    stem: '默认题干：（ ）是出版活动的中心环节。',
+    point: 'ch01-01',
     options: [
-      { key: 'A', text: '编辑加工' },
-      { key: 'B', text: '作品' },
+      { key: 'A', text: '复制' },
+      { key: 'B', text: '编辑' },
     ],
     answer: ['B'],
     userAnswer: ['B'],
-    explanation: '没有作品就谈不上出版。',
+    explanation: '编辑工作在出版工作中处于中心位置；复制与发行以编辑成果为基础。',
     verified: true,
     ...overrides,
   };
 }
 
 /** 造 n 道全对的题；题干带轮次标记，避免跨轮撞到同一张错题卡 */
-export function allCorrect(n, tag, topic = 'ch01-01') {
+export function allCorrect(n, tag, point = 'ch01-01') {
   const list = [];
   for (let i = 1; i <= n; i += 1) {
-    list.push(question({ stem: `[${tag}] 第 ${i} 题：出版活动的前提是什么？`, topic }));
+    list.push(question({ stem: `[${tag}] 第 ${i} 题：（ ）是出版活动的中心环节。`, point }));
   }
   return list;
 }

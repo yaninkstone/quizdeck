@@ -56,6 +56,16 @@ test('轮次序号不一致时拒绝（防止同一轮记两次）', () => {
   fs.writeFileSync(dup, JSON.stringify({ round: 1, questions: allCorrect(1, 'D2') }), 'utf8');
   const r = run(['record', '--state', state, '--round', dup]);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /不一致/);
+  assert.match(r.stdout, /ROUND_MISMATCH/);
   assert.equal(runJSON(['plan', '--state', state]).roundNumber, 2);
+});
+
+test('日语 deck 也遵守同一套题量规则', () => {
+  const { dir, state } = initState('japanese-n3-vocab', ['--baseline', '2']);
+  const r = recordRound(dir, state, [
+    question({ stem: '日语题 1：（ ）是……', point: 'n3-v-01' }),
+    question({ stem: '日语题 2：（ ）是……', point: 'n3-g-01' }),
+  ]);
+  assert.equal(r.fullMarks, true);
+  assert.equal(r.questionCountChange.next, 3);
 });
