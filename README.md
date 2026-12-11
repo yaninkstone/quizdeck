@@ -20,7 +20,7 @@ quizdeck/
 ├── decks/
 │   ├── publishing-basic.json       # 出版初级·基础知识（8 章 48 考点）
 │   ├── publishing-practice.json    # 出版初级·实务（8 章 48 考点）
-│   └── japanese-n3-vocab.json      # 日语 N3 词汇与语法（6 组 36 考点）——换学科的示例
+│   └── japanese-n3-vocab.json      # 日语 N3 结构示例（未校验考纲）——演示跨学科
 ├── tests/                          # node --test，41 条用例
 ├── examples/
 │   ├── round-1.json                # 出版 deck 的一轮示例（4 题，2 对 2 错）
