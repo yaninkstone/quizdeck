@@ -3,13 +3,14 @@
 给一份 **deck**（题卡：主题 + 章节/考点 + 难度 + 题型），它帮你按计划出题、校验、批改、记错题本、排复习。
 零依赖、纯本地、不联网、无 UI，所有进度存在一个 JSON 状态文件里，换会话、换 agent 都不丢。
 
-出版资格考试只是内置的三个示例 deck 之一；换学科只需要换 deck，**引擎本身不含任何学科内容**。
+出版资格考试只是内置四个示例 deck 之一（出版初级两科、日语 N3、教资综合素质）；换学科只需要换 deck，**引擎本身不含任何学科内容**。
 
 - **零第三方依赖**：只用 `node:` 内置模块，`node quiz.mjs ...` 直接跑，不用 `npm install`。
 - **范围锁定**：题目考点必须落在 deck 的 section/point 里，范围外直接拒收（`check` 逐条报错）。
 - **出题前自查**：`check` 校验答案是否明确、`verified` 是否为 true、题干是否重复。
 - **可追踪**：题量单向递增、错题本、SM-2 复习日期、按考点与章节的薄弱度统计。
 - **可导出**：错题本可导出 Anki CSV（front/back/tags）与 Markdown（按 section/point 分组）。
+- **可渲染**：`render` 把一轮题渲染成学生卷（`paper`）或批改报告（`report`），支持 Markdown 与 `--plain` 纯文本。
 
 ## 目录
 
@@ -20,11 +21,13 @@ quizdeck/
 ├── decks/
 │   ├── publishing-basic.json       # 出版初级·基础知识（8 章 48 考点）
 │   ├── publishing-practice.json    # 出版初级·实务（8 章 48 考点）
-│   └── japanese-n3-vocab.json      # 日语 N3 结构示例（未校验考纲）——演示跨学科
-├── tests/                          # node --test，41 条用例
+│   ├── japanese-n3-vocab.json      # 日语 N3 结构示例（未校验考纲）——演示跨学科
+│   └── jiazi-zonghe.json           # 教资·综合素质（5 章 48 考点，全单选）
+├── tests/                          # node --test，49 条用例
 ├── examples/
 │   ├── round-1.json                # 出版 deck 的一轮示例（4 题，2 对 2 错）
-│   └── round-japanese.json         # 日语 deck 的一轮示例（3 题，2 对 1 错）
+│   ├── round-japanese.json         # 日语 deck 的一轮示例（3 题，2 对 1 错）
+│   └── round-jiazi.json            # 教资·综合素质 deck 的一轮示例（3 题，2 对 1 错）
 ├── VERIFY.md                       # 验收记录：测试输出 + 假数据跑一轮的实际片段
 └── README.md
 ```
@@ -44,7 +47,7 @@ xcopy /E /I quizdeck "%LOCALAPPDATA%\Programs\Orca\resources\skills\quizdeck"
 #   ~/.orca/skills/quizdeck/        部分 Orca 版本的用户级 skills 目录
 ```
 
-复制完**重开一个会话**，新的 skill 才会被加载。agent 侧的使用协议全在 `SKILL.md`：每轮先 `plan`，出完题先 `check`，答完 `record`，按需 `export`。
+复制完**重开一个会话**，新的 skill 才会被加载。agent 侧的使用协议全在 `SKILL.md`：每轮先 `plan`，出完题先 `check`，答完 `record`，按需 `export` / `render`。
 
 ## 快速开始：完整走一轮
 
@@ -72,8 +75,16 @@ node quiz.mjs export --state state/quiz.json --format anki --out state/wrongbook
 # 需要贴笔记/发给人看的版本
 node quiz.mjs export --state state/quiz.json --format markdown --out state/wrongbook.md
 
+# 7) 把这一轮渲染成学生卷（paper）或批改报告（report）；--plain 输出纯文本
+node quiz.mjs render --state state/quiz.json --round examples/round-1.json --format paper --out state/paper.md
+node quiz.mjs render --state state/quiz.json --round examples/round-1.json --format report --out state/report.md
+node quiz.mjs render --state state/quiz.json --round examples/round-1.json --format report --plain
+
 # 换个学科：日语 deck（check → record 用 examples/round-japanese.json）
 node quiz.mjs init --deck japanese-n3-vocab --state state/quiz-n3.json
+
+# 内置教资·综合素质 deck（check → record → render 用 examples/round-jiazi.json）
+node quiz.mjs init --deck jiazi-zonghe --state state/quiz-jiazi.json
 ```
 
 一轮之后 `plan` 会告诉你下一轮建议题量。规则：**本轮 100% 正确，题量 +1；否则不变；下限 1，没有上限**。所以全对时是 10 → 11 → 12，答错一次就停在当前数字，不会往回掉。
@@ -88,11 +99,14 @@ node quiz.mjs init --deck japanese-n3-vocab --state state/quiz-n3.json
 | `record --state <path> --round <json>` | 录入一轮：先跑与 `check` 相同的校验，通过后判分、更新覆盖/错题本/SM-2/轮次历史、算下一轮题量 |
 | `stats --state <path>` | 正确率、轮次、按薄弱度排序的 point 与 section、错题数、最近几轮 |
 | `export --state <path> --format anki\|markdown [--out <file>] [--include-mastered] [--header]` | 导出错题本；不给 `--out` 就打到标准输出 |
+| `render --state <path> --round <json\|@file\|file> [--format paper\|report] [--plain] [--out <file>] [--round-number N]` | 把一轮题渲染成学生卷 `paper` 或批改报告 `report`；不给 `--format` 默认 `paper`，`--plain` 输出纯文本，`--out` 写文件并打印 JSON 摘要 |
 | `config --state <path> [--strict true\|false] [--questions <n>] [--baseline <n>] [--types single,multiple]` | 改设置（宽松模式、题量、题型），不重建状态 |
 | `decks [--dir <目录>]` | 列出内置 deck 的 section/point 数与题型 |
 
 `--state` 省略时默认 `state/quiz.json`（相对当前目录）；agent 建议始终传绝对路径。
-`--deck` 可以写 `decks/` 里的 id（如 `publishing-basic`），也可以直接给任意路径的 deck 文件。
+`--deck` 可以写 `decks/` 里的 id（如 `publishing-basic`、`jiazi-zonghe`），也可以直接给任意路径的 deck 文件。
+
+`render` 的默认轮次编号：`paper` 取 `rounds.length + 1`（下一轮），`report` 取 `rounds.length`（刚录入的这轮）；可用 `--round-number N` 覆盖。`--round` 支持文件路径、`@文件` 或直接内联 JSON。学生卷含多选题时会自动加「多选字母连写」说明；批改报告按状态的严格/宽松模式判分，并列出逐题结果、薄弱点与下一轮建议。`--out` 省略时把渲染文本打到标准输出。
 
 退出码：`0` 成功；`1` 运行错误（文件坏了/找不到）；`2` 用法错误或校验不通过。
 
@@ -128,7 +142,7 @@ node quiz.mjs init --deck japanese-n3-vocab --state state/quiz-n3.json
 ## deck 格式：给任意主题建题卡
 
 deck 就是一个 JSON：主题信息 + 若干 section（章节/类别），每个 section 下若干 point（考点）。
-内置的出版与日语 deck 都是这个格式，可以直接照着改。
+内置的四份 deck（出版两科、日语 N3、教资·综合素质）都是这个格式，可以直接照着改。
 
 ```json
 {
@@ -244,7 +258,7 @@ deck 就是一个 JSON：主题信息 + 若干 section（章节/类别），每�
 ## 测试
 
 ```bash
-node --test            # 普通机器：41 条用例，全绿
+node --test            # 普通机器：49 条用例，全绿
 ```
 
 如果跑在无法创建管道或受限的沙箱里（Windows 沙箱、部分 CI 容器），Node 测试运行器给每个测试文件开管道子进程会报 `EPERM`，此时就地跑：
@@ -253,7 +267,7 @@ node --test            # 普通机器：41 条用例，全绿
 node --test --test-isolation=none
 ```
 
-测试覆盖的正是验收点：题量 10→11 且不下降、下限 1；`check` 拒收越界/未验证/答案与选项不符/题干重复；错题本与 SM-2 到期日、连对两次移出错题本；两种导出格式；宽松模式部分分；日语 deck 与出版 deck 共用同一套规则。
+测试覆盖的正是验收点：题量 10→11 且不下降、下限 1；`check` 拒收越界/未验证/答案与选项不符/题干重复；错题本与 SM-2 到期日、连对两次移出错题本；两种导出格式；宽松模式部分分；`render` 的 paper/report、`--plain`、多选说明、宽松模式、`--out` 与 `--round-number`；日语 deck、教资·综合素质 deck 与出版 deck 共用同一套规则。
 
 ## 设计边界（本版故意不做的事）
 

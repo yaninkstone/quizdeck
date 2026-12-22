@@ -6,7 +6,7 @@ description: 通用出题/陪练引擎。按 deck（题卡：主题 + section/po
 # quizdeck 使用协议
 
 这套协议把「出题 → 校验 → 作答 → 批改 → 记错题本 → 按计划复习」串成可重复的流程。
-它**不含任何学科内容**：考什么、考哪些考点全在 deck 里；本文件只规定怎么用 deck 出题和记录。
+它**不含任何学科内容**：考什么、考哪些考点全在 deck 里；本文件只规定怎么用 deck 出题、记录和渲染。
 
 - 工具：零依赖 `quiz.mjs`，用 `node` 直接跑，不需要 `npm install`；
 - 状态：一个本地 JSON 文件（默认 `state/quiz.json`），换会话、换 agent 都接着用；
@@ -40,11 +40,14 @@ node <SKILL_DIR>/quiz.mjs decks
 
 # 新建状态（deck 可以给路径，也可以直接写 decks/ 里的 id）
 node <SKILL_DIR>/quiz.mjs init --deck publishing-basic --state <状态文件>
+node <SKILL_DIR>/quiz.mjs init --deck jiazi-zonghe --state <状态文件>
 node <SKILL_DIR>/quiz.mjs init --deck path/to/my-deck.json --state <状态文件>
 
 # 已有状态：直接 plan
 node <SKILL_DIR>/quiz.mjs plan --state <状态文件>
 ```
+
+内置 deck（`decks/` 下四份）：`publishing-basic` / `publishing-practice`（出版初级两科，各 8 section / 48 point，single+multiple）、`japanese-n3-vocab`（日语 N3 结构示例，6 section / 36 point，只有 single，考纲未校验）、`jiazi-zonghe`（教师资格考试·综合素质，5 section / 48 point，只有 single）。换学科只需要换 deck。
 
 - 状态不存在时先 `init`；用户没说练什么就**问一句**，别猜。
 - 一个 deck 一份状态。换科目/换 deck 不要改旧状态，用新的 `--state` 文件另建，进度可以并存。
@@ -137,11 +140,17 @@ node <SKILL_DIR>/quiz.mjs export --state <状态文件> --format anki --out <状
 # Markdown（按 section/point 分组，便于贴笔记）
 node <SKILL_DIR>/quiz.mjs export --state <状态文件> --format markdown --out <状态目录>/wrongbook.md
 
+# 学生卷 paper / 批改报告 report（Markdown；--plain 输出纯文本，--out 写文件）
+node <SKILL_DIR>/quiz.mjs render --state <状态文件> --round <本轮.json> --format paper --out <状态目录>/paper.md
+node <SKILL_DIR>/quiz.mjs render --state <状态文件> --round <本轮.json> --format report --out <状态目录>/report.md
+node <SKILL_DIR>/quiz.mjs render --state <状态文件> --round <本轮.json> --format report --plain
+
 # 阶段总结
 node <SKILL_DIR>/quiz.mjs stats --state <状态文件>
 ```
 
 不必每轮导出；一个阶段练完导一次，把文件位置告诉用户。
+`render` 在出题后、作答前用 `--format paper` 发给学生（含多选时自动加「多选字母连写」说明）；`record` 之后用 `--format report` 生成批改报告，按状态的严格/宽松模式判分并列出薄弱点与下一轮建议。默认轮次编号：`paper` 取下一轮（`rounds.length + 1`），`report` 取刚录入的这轮（`rounds.length`），需要时用 `--round-number N` 覆盖；`--round` 同样支持文件、`@文件` 或内联 JSON。
 
 ---
 

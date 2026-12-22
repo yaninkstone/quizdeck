@@ -1,0 +1,54 @@
+{
+  "note": "教资·综合素质 deck 的示例轮次：3 道单选、答对 2 道（第 3 题错选），用于演示新 deck 的 check → record → render",
+  "startedAt": "2026-12-14T20:00:00+08:00",
+  "questions": [
+    {
+      "id": "jz-r1-q1",
+      "type": "single",
+      "stem": "素质教育面向全体学生，其重点培养的是学生的（ ）。",
+      "point": "zp-01",
+      "options": [
+        { "key": "A", "text": "应试技巧" },
+        { "key": "B", "text": "创新精神和实践能力" },
+        { "key": "C", "text": "死记硬背" },
+        { "key": "D", "text": "单一特长" }
+      ],
+      "answer": ["B"],
+      "userAnswer": ["B"],
+      "explanation": "素质教育面向全体、促进全面发展，重点是培养创新精神和实践能力；应试技巧、死记硬背和单一特长都不符合素质教育的内涵。",
+      "verified": true
+    },
+    {
+      "id": "jz-r1-q2",
+      "type": "single",
+      "stem": "我国义务教育具有强制、免费、普及和（ ）等特征。",
+      "point": "fg-02",
+      "options": [
+        { "key": "A", "text": "盈利" },
+        { "key": "B", "text": "均衡" },
+        { "key": "C", "text": "选拔" },
+        { "key": "D", "text": "市场化" }
+      ],
+      "answer": ["B"],
+      "userAnswer": ["B"],
+      "explanation": "义务教育具有强制、免费、普及、均衡等特征，不以盈利为目的，也不承担选拔或市场化功能。",
+      "verified": true
+    },
+    {
+      "id": "jz-r1-q3",
+      "type": "single",
+      "stem": "《中小学教师职业道德规范》包含爱国守法、爱岗敬业、关爱学生、教书育人、为人师表和（ ）。",
+      "point": "dd-01",
+      "options": [
+        { "key": "A", "text": "终身学习" },
+        { "key": "B", "text": "追求升学率" },
+        { "key": "C", "text": "有偿补课" },
+        { "key": "D", "text": "严格惩罚" }
+      ],
+      "answer": ["A"],
+      "userAnswer": ["B"],
+      "explanation": "六条规范的最后一条是终身学习；追求升学率、有偿补课和体罚都不符合教师职业道德规范。",
+      "verified": true
+    }
+  ]
+}
