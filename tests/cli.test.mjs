@@ -66,15 +66,18 @@ test('init：未知 deck 报错；已有状态要 --force', () => {
   assert.equal(readState(state).deck.id, 'japanese-n3-vocab');
 });
 
-test('decks：列出三份内置 deck 与考点数', () => {
+test('decks：列出四份内置 deck 与考点数', () => {
   const data = runJSON(['decks']);
-  assert.equal(data.decks.length, 3);
+  assert.equal(data.decks.length, 4);
   const byId = Object.fromEntries(data.decks.map((d) => [d.id, d]));
   assert.equal(byId['publishing-basic'].points, 48);
   assert.equal(byId['publishing-practice'].points, 48);
   assert.equal(byId['japanese-n3-vocab'].points, 36);
   assert.deepEqual(byId['japanese-n3-vocab'].questionTypes, ['single']);
   assert.equal(byId['publishing-basic'].sections, 8);
+  assert.equal(byId['jiazi-zonghe'].points, 48);
+  assert.equal(byId['jiazi-zonghe'].sections, 5);
+  assert.deepEqual(byId['jiazi-zonghe'].questionTypes, ['single']);
 });
 
 test('plan：只读，不改状态文件', () => {

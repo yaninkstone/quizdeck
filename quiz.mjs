@@ -8,7 +8,7 @@
  *
  * 约束（MVP）：零第三方依赖（只用 node: 内置模块）、纯本地、不联网、无 UI、不做多用户。
  *
- * 命令：init / plan / check / record / stats / export / config / decks
+ * 命令：init / plan / check / record / stats / export / render / config / decks
  * 退出码：0 成功；1 运行错误；2 用法错误或校验不通过。
  */
 
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 /** 本文件所在目录：用来定位内置 decks/ */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DECK_DIR = path.join(HERE, 'decks');
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const STATE_VERSION = 1;
 /** 默认状态文件（相对当前工作目录） */
 const DEFAULT_STATE_PATH = path.join('state', 'quiz.json');
@@ -45,6 +45,9 @@ const USAGE = `quiz-engine ${VERSION} —— 通用出题/陪练引擎（零依�
   node quiz.mjs stats  --state <path>
   node quiz.mjs export --state <path> --format anki|markdown [--out <file>]
                        [--include-mastered] [--header]
+  node quiz.mjs render --state <path> --round <json | @file | file>
+                       [--format paper|report] [--plain] [--out <file>]
+                       [--round-number N]
   node quiz.mjs config --state <path> [--strict true|false] [--questions <n>]
                        [--baseline <n>] [--types single,multiple]
   node quiz.mjs decks  [--dir <目录>]
@@ -53,7 +56,10 @@ const USAGE = `quiz-engine ${VERSION} —— 通用出题/陪练引擎（零依�
   --deck    deck 文件路径；也可以直接写 decks/ 里的 id（如 publishing-basic）
   --state   状态文件，默认 state/quiz.json（相对当前目录）
   --round   一轮结果的 JSON；可以直接写 JSON、用 @文件 或直接给文件路径
-  --out     export 的输出文件；省略时打印到标准输出
+  --format  export 用 anki|markdown；render 用 paper（学生卷，默认）或 report（批改报告）
+  --plain   render 输出纯文本版，不写 Markdown 标记
+  --round-number  render 覆盖轮次编号（默认：paper 取下一轮，report 取当前轮）
+  --out     export / render 的输出文件；省略时打印到标准输出
   --header  只给 anki 格式加 front,back,tags 表头（默认不加以便 Anki 直接导入）
 
 退出码：0 成功；1 运行错误；2 用法错误或校验不通过
@@ -1348,6 +1354,166 @@ function cmdExport(flags) {
   process.stdout.write(text);
 }
 
+// ---------------------------------------------------------------- 子命令：render
+
+/** 把 render 的一轮题目答案统一成数组，同时保留原有顺序 */
+function renderAnswerList(value) {
+  if (Array.isArray(value)) return value.map(String);
+  return value == null ? [] : [String(value)];
+}
+
+/**
+ * 把一轮题渲染成 paper（学生卷）或 report（批改报告）。
+ * 保留独立 render.mjs 的两种格式、--plain 纯文本、多选说明与宽松模式行为。
+ */
+function renderRoundText(state, round, { format, plain, roundNumber }) {
+  const pointName = (id) => findPoint(state, id)?.name ?? id;
+  const questions = round.questions;
+  const lines = [];
+  if (format === 'paper') {
+    const n = roundNumber ?? Math.max(1, state.rounds.length + 1);
+    const hasMulti = questions.some(
+      (q) => q.type === 'multiple' || renderAnswerList(q.answer).length > 1,
+    );
+    if (plain) {
+      lines.push(`第 ${n} 轮 · ${questions.length} 题`, '');
+      lines.push(
+        `答题：${hasMulti ? '直接回字母，例 1A 2B 3C；多选就把字母连写，例 3AC' : '直接回字母，例 1A 2B 3C'}。答完我批改并逐题解析。`,
+        '',
+      );
+      questions.forEach((q, i) => {
+        lines.push(`${i + 1}. ${q.stem}`);
+        if (q.options && q.options.length) lines.push(q.options.map((o) => `${o.key}. ${o.text}`).join('　'));
+        lines.push('');
+      });
+    } else {
+      lines.push(`# ${state.deck.title} · 第 ${n} 轮（${questions.length} 题）`, '');
+      lines.push(
+        `答题说明：直接回复答案字母即可（例：1A 2B 3C${hasMulti ? '；多选字母连写，例：3AC' : ''}）。答完我批改，逐题给解析。`,
+        '',
+      );
+      questions.forEach((q, i) => {
+        lines.push(`## ${i + 1}. ${q.stem}`, '');
+        if (q.options && q.options.length) lines.push(q.options.map((o) => `${o.key}. ${o.text}`).join('　'), '');
+        lines.push('');
+      });
+    }
+  } else {
+    const n = roundNumber ?? Math.max(1, state.rounds.length);
+    const strict = state.settings.strictScoring !== false;
+    const graded = questions.map((q, i) => {
+      const ansSet = new Set(renderAnswerList(q.answer));
+      const usrSet = new Set(renderAnswerList(q.userAnswer));
+      const hit = [...usrSet].filter((k) => ansSet.has(k)).length;
+      const miss = [...ansSet].filter((k) => !usrSet.has(k)).length;
+      const extra = [...usrSet].filter((k) => !ansSet.has(k)).length;
+      const ok = ansSet.size > 0 && miss === 0 && extra === 0;
+      const score = strict ? (ok ? 1 : 0) : Math.max(0, Math.min(1, (hit - extra) / (ansSet.size || 1)));
+      return { i, q, ok, score: round2(score) };
+    });
+    const scoreSum = round2(graded.reduce((s, g) => s + g.score, 0));
+    const correct = graded.filter((g) => g.ok).length;
+    const pct = strict
+      ? Math.round((correct / graded.length) * 100)
+      : Math.round((scoreSum / graded.length) * 100);
+    const scoreLine = strict
+      ? `得分：${correct} / ${graded.length}（${pct}%）`
+      : `得分：${scoreSum} / ${graded.length}（${pct}%，宽松模式含部分分）`;
+    const mark = (g) => (g.ok ? '✅' : g.score > 0 ? `◐ 部分得分 ${g.score}` : '❌');
+    const wrong = graded.filter((g) => !g.ok);
+    const listByPoint = () => {
+      if (!wrong.length) return ['本轮全对，没有错题。'];
+      const byPoint = {};
+      for (const g of wrong) byPoint[g.q.point] = (byPoint[g.q.point] || 0) + 1;
+      return Object.entries(byPoint).map(([p, c]) => `${pointName(p)}：错 ${c} 题`);
+    };
+    if (plain) {
+      lines.push(`第 ${n} 轮 · 批改报告`, '');
+      lines.push(scoreLine, '');
+      for (const g of graded) {
+        const q = g.q;
+        lines.push(
+          `${g.i + 1}. ${mark(g)} 你答 ${renderAnswerList(q.userAnswer).join('') || '—'}，正确 ${renderAnswerList(q.answer).join('')}`,
+        );
+        lines.push(`考点：${pointName(q.point)}`);
+        lines.push(`解析：${q.explanation || ''}`);
+        lines.push('');
+      }
+      lines.push('薄弱点：');
+      if (!wrong.length) lines.push('本轮全对，没有错题。');
+      else {
+        for (const item of listByPoint()) lines.push(`- ${item}`);
+      }
+      lines.push('', `下一轮：按 ${state.settings.currentQuestions} 题出，优先错题考点和未做章节；全对题量 +1。`);
+      lines.push('');
+    } else {
+      lines.push(`# 第 ${n} 轮 · 批改报告`, '');
+      lines.push(`**${scoreLine}**`, '');
+      lines.push('## 逐题结果', '');
+      for (const g of graded) {
+        const q = g.q;
+        lines.push(
+          `**第 ${g.i + 1} 题 ${mark(g)}** 你答 ${renderAnswerList(q.userAnswer).join('') || '—'}，正确 ${renderAnswerList(q.answer).join('')}`,
+        );
+        lines.push(`考点：${pointName(q.point)}`);
+        lines.push(`解析：${q.explanation || ''}`);
+        lines.push('');
+      }
+      lines.push('## 薄弱点', '');
+      if (!wrong.length) lines.push('- 本轮全对，没有错题。');
+      else {
+        for (const item of listByPoint()) lines.push(`- ${item}`);
+      }
+      lines.push('', '## 下一轮建议', '');
+      lines.push(`下一轮按 ${state.settings.currentQuestions} 题出，优先错题考点和未做的章节；全对则题量 +1。`);
+      lines.push('');
+      lines.push('> 完整错题本（Anki / Markdown）见导出文件。');
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
+function cmdRender(flags) {
+  const statePath = resolveStatePath(flags);
+  if (!flags.round) fail('render 需要 --round <json | @file | file>', 2);
+  const format = String(flags.format ?? 'paper').trim().toLowerCase();
+  if (!['paper', 'report'].includes(format)) {
+    fail('render 需要 --format paper 或 --format report', 2);
+  }
+  let roundNumber;
+  if ('round-number' in flags) {
+    roundNumber = Number(flags['round-number']);
+    if (!Number.isInteger(roundNumber) || roundNumber < 1) {
+      fail(`--round-number 需要正整数，收到：${flags['round-number']}`, 2);
+    }
+  }
+  const state = loadState(statePath);
+  const round = parseRoundInput(flags.round);
+  if (!Array.isArray(round.questions) || round.questions.length === 0) {
+    fail('render 的 --round 需要非空的 questions 数组', 2);
+  }
+  const plain = boolFlag(flags, 'plain', false);
+  const n = roundNumber ?? (format === 'paper' ? Math.max(1, state.rounds.length + 1) : Math.max(1, state.rounds.length));
+  const text = renderRoundText(state, round, { format, plain, roundNumber: n });
+
+  if (typeof flags.out === 'string' && flags.out.trim()) {
+    const out = path.resolve(flags.out);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, text, 'utf8');
+    printJSON({
+      schema: 'quiz-engine/render',
+      rendered: true,
+      format,
+      plain,
+      roundNumber: n,
+      out,
+      bytes: Buffer.byteLength(text, 'utf8'),
+    });
+    return;
+  }
+  process.stdout.write(text);
+}
+
 // ---------------------------------------------------------------- 子命令：config
 
 function cmdConfig(flags) {
@@ -1419,6 +1585,9 @@ function main() {
       break;
     case 'export':
       cmdExport(flags);
+      break;
+    case 'render':
+      cmdRender(flags);
       break;
     case 'config':
       cmdConfig(flags);

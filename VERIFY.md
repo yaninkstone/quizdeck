@@ -1,5 +1,7 @@
 # 验收记录
 
+> 说明：本文件记录的是 quizdeck MVP 基线（当时 3 份内置 deck / 41 条测试）。后续新增了内置 deck `jiazi-zonghe`、`render` 子命令与对应测试；当前命令、deck 列表与测试总数（49）以 README.md / SKILL.md 为准。
+
 本文件是 quizdeck MVP 的验收证据：文件清单、测试输出、以及用假数据完整跑一轮的真实输出片段。
 环境：Windows + Node v26.13.1；演示用的状态文件写在系统临时目录，不提交进仓库。
 
