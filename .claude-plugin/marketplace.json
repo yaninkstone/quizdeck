@@ -1,0 +1,14 @@
+{
+  "name": "quizdeck",
+  "description": "Marketplace for the quizdeck agent skill.",
+  "owner": {
+    "name": "yaninkstone"
+  },
+  "plugins": [
+    {
+      "name": "quizdeck",
+      "source": "./",
+      "description": "Zero-dependency quiz/practice engine for AI agents: draw questions from a deck, validate, grade, track wrong answers and schedule spaced repetition."
+    }
+  ]
+}

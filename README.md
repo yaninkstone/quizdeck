@@ -51,6 +51,21 @@ xcopy /E /I quizdeck "%LOCALAPPDATA%\Programs\Orca\resources\skills\quizdeck"
 
 复制完**重开一个会话**，新的 skill 才会被加载。agent 侧的使用协议全在 `SKILL.md`：每轮先 `plan`，出完题先 `check`，答完 `record`，按需 `export` / `render`。
 
+### 通过 Claude Code plugin marketplace 安装
+
+Claude Code 也可以直接把这个仓库当作 plugin marketplace 安装，插件会把根目录的 `SKILL.md` 暴露为名为 `quizdeck` 的单个 skill：
+
+```bash
+claude plugin marketplace add yaninkstone/quizdeck
+claude plugin install quizdeck@quizdeck
+```
+
+或在 Claude Code 会话里一步完成：
+
+```
+/plugin install quizdeck --marketplace yaninkstone/quizdeck
+```
+
 ## 快速开始：完整走一轮
 
 ```bash
