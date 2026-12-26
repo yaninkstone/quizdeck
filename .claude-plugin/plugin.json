@@ -1,0 +1,13 @@
+{
+  "name": "quizdeck",
+  "displayName": "quizdeck",
+  "version": "1.0.0",
+  "description": "Zero-dependency quiz/practice engine for AI agents: draw questions from a deck, validate, grade, track wrong answers and schedule spaced repetition.",
+  "author": {
+    "name": "yaninkstone"
+  },
+  "homepage": "https://github.com/yaninkstone/quizdeck",
+  "repository": "https://github.com/yaninkstone/quizdeck",
+  "license": "MIT",
+  "keywords": ["quiz", "flashcards", "spaced-repetition", "agent-skills"]
+}
