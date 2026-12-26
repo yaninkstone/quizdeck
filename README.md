@@ -1,5 +1,7 @@
 # quizdeck · 通用出题/陪练引擎
 
+[![Tests](https://github.com/yaninkstone/quizdeck/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/yaninkstone/quizdeck/actions/workflows/tests.yml)
+
 给一份 **deck**（题卡：主题 + 章节/考点 + 难度 + 题型），它帮你按计划出题、校验、批改、记错题本、排复习。
 零依赖、纯本地、不联网、无 UI，所有进度存在一个 JSON 状态文件里，换会话、换 agent 都不丢。
 
